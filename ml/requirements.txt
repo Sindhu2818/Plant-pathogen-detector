@@ -1,0 +1,27 @@
+# Smart Farming ML Pipeline — Dependencies
+# Install with: pip install -r requirements.txt
+
+# Core ML
+pandas>=2.0
+numpy>=1.24
+scikit-learn>=1.3
+scipy>=1.11
+joblib>=1.3
+
+# Visualization (for analysis notebooks)
+matplotlib>=3.7
+seaborn>=0.12
+
+# AI API Integration
+google-generativeai>=0.5       # Gemini API
+
+# Dashboard API
+fastapi>=0.110
+uvicorn[standard]>=0.27
+python-multipart>=0.0.9
+
+# ESP32 serial connection
+pyserial>=3.5
+
+# Optional: Autoencoder (requires ~2GB disk space)
+# tensorflow>=2.15

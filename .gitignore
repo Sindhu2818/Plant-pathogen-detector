@@ -22,8 +22,14 @@ pnpm-debug.log*
 # ── TypeScript build cache ────────────────────────────────
 *.tsbuildinfo
 
-# ── Tool state ────────────────────────────────────────────
+# ── Tool state & ML generated data ────────────────────────
 .freebuff/
+ml/data/*.csv
+ml/data/*.jsonl
+ml/data/incoming/*.csv
+ml/data/baseline/*.csv
+__pycache__/
+*.pyc
 
 # ── Editor / OS junk ──────────────────────────────────────
 .vscode/*

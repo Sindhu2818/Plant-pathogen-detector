@@ -1,38 +1,112 @@
-import { useState, useMemo } from 'react';
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { SENSOR_CONFIGS, getReadingTime } from '../types';
-import type { SensorKey, SensorReading, TimeRangeKey } from '../types';
+import { useState, useMemo, useEffect } from 'react';
+import {
+  ComposedChart,
+  Area,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ReferenceLine,
+  ResponsiveContainer,
+} from 'recharts';
+import { X, Layers } from 'lucide-react';
+import type { SpikeEvent } from '../utils/spikeDetector';
+import {
+  ALL_SENSOR_KEYS,
+  SENSOR_CONFIG_MAP,
+  formatSensorValue,
+  getPresentSensorKeys,
+  getReadingTime,
+  type SensorKey,
+  type SensorReading,
+  type TimeRangeKey,
+} from '../types';
 import {
   TIME_RANGE_LIST,
   TIME_RANGE_CONFIGS,
   calculateSensorDomain,
+  downsampleReadingsMinMax,
   formatReadingTimePoint,
   formatAxisTime,
+  formatYAxisTick,
 } from '../utils/chartScaling';
+import { SensorMultiSelect } from './SensorMultiSelect';
 
 interface HistoryChartProps {
   history: SensorReading[];
+  selectedSensors?: SensorKey[];
+  onSelectedSensorsChange?: (keys: SensorKey[]) => void;
+  spikeEvents?: SpikeEvent[];
+  highlightedSpikeId?: string | null;
 }
 
-export function HistoryChart({ history }: HistoryChartProps) {
-  const [selectedSensor, setSelectedSensor] = useState<SensorKey>('temperature');
+type OverlayScaleMode = 'autofit' | 'normalized';
+
+interface AxisGroupInfo {
+  axisId: string;
+  representativeKey: SensorKey;
+  sensorKeys: SensorKey[];
+  domain: [number, number];
+  color: string;
+}
+
+export function HistoryChart({
+  history,
+  selectedSensors: controlledSensors,
+  onSelectedSensorsChange,
+  spikeEvents = [],
+  highlightedSpikeId = null,
+}: HistoryChartProps) {
+  const [internalSensors, setInternalSensors] = useState<SensorKey[]>([
+    'bmeTemp',
+    'bmeHumidity',
+    'soilMoisture',
+  ]);
   const [timeRange, setTimeRange] = useState<TimeRangeKey>('3H');
+  const [scaleMode, setScaleMode] = useState<OverlayScaleMode>('autofit');
 
-  const config = SENSOR_CONFIGS.find((c) => c.key === selectedSensor)!;
+  const selectedSensors = controlledSensors ?? internalSensors;
+  const setSelectedSensors = onSelectedSensorsChange ?? setInternalSensors;
 
-  // Build a source summary string for the subtitle
+  const presentSensors = useMemo(() => getPresentSensorKeys(history), [history]);
+
+  // Ensure selected sensors fall back gracefully if a dataset only has legacy or subset columns
+  useEffect(() => {
+    if (presentSensors.size === 0) return;
+    const anyPresent = selectedSensors.some((k) => presentSensors.has(k));
+    if (!anyPresent) {
+      const preferredDefaults: SensorKey[] = [
+        'bmeTemp',
+        'bmeHumidity',
+        'soilMoisture',
+        'scd30Co2',
+        'temperature',
+        'humidity',
+      ];
+      const fallback = preferredDefaults.filter((k) => presentSensors.has(k)).slice(0, 3);
+      if (fallback.length > 0) {
+        setSelectedSensors(fallback);
+      } else {
+        const firstAvailable = ALL_SENSOR_KEYS.find((k) => presentSensors.has(k));
+        if (firstAvailable) setSelectedSensors([firstAvailable]);
+      }
+    }
+  }, [presentSensors, selectedSensors, setSelectedSensors]);
+
   const sourceSummary = useMemo(() => {
     const sources = new Set<string>();
     for (const r of history) {
-      if (r.source === 'thingsboard') sources.add('ThingsBoard');
+      if (r.source === 'thingspeak') sources.add('ThingSpeak');
+      else if (r.source === 'demo') sources.add('Demo Stream');
       else if (r.source === 'csv') sources.add('CSV Import');
-      else if (r.source === 'bundled') sources.add('Bundled CSV');
-      else sources.add('CSV');
+      else if (r.source === 'bundled') sources.add('Bundled Baseline');
+      else sources.add('Local');
     }
     return sources.size > 0 ? [...sources].join(' + ') : 'No data';
   }, [history]);
 
-  // 1. Time-range filtering based on actual timestamp / timeMs
+  // 1. Time-range filtering
   const { filteredReadings, rangeLabel, fromStr, toStr } = useMemo(() => {
     if (history.length === 0) {
       return {
@@ -44,9 +118,7 @@ export function HistoryChart({ history }: HistoryChartProps) {
     }
 
     const durationMs = TIME_RANGE_CONFIGS[timeRange].durationMs;
-
     if (durationMs === null) {
-      // "ALL" Data: entire dataset
       const first = history[0];
       const last = history[history.length - 1];
       return {
@@ -57,7 +129,6 @@ export function HistoryChart({ history }: HistoryChartProps) {
       };
     }
 
-    // Reference point: newest timestamp across the currently available dataset
     let latestTime = getReadingTime(history[history.length - 1]);
     for (let i = history.length - 2; i >= 0; i--) {
       const t = getReadingTime(history[i]);
@@ -66,94 +137,285 @@ export function HistoryChart({ history }: HistoryChartProps) {
 
     const startTime = latestTime - durationMs;
     const filtered = history.filter((r) => getReadingTime(r) >= startTime);
-
-    // If dataset contains less than the selected time range of data, display all available data
     const finalReadings = filtered.length > 0 ? filtered : history;
     const isShowingAll = finalReadings.length === history.length && timeRange !== 'ALL';
-
-    const first = finalReadings[0];
-    const last = finalReadings[finalReadings.length - 1];
 
     return {
       filteredReadings: finalReadings,
       rangeLabel: isShowingAll
-        ? `${TIME_RANGE_CONFIGS[timeRange].fullLabel} (All available data)`
+        ? `${TIME_RANGE_CONFIGS[timeRange].fullLabel} (All available)`
         : TIME_RANGE_CONFIGS[timeRange].fullLabel,
-      fromStr: formatReadingTimePoint(first),
-      toStr: formatReadingTimePoint(last),
+      fromStr: formatReadingTimePoint(finalReadings[0]),
+      toStr: formatReadingTimePoint(finalReadings[finalReadings.length - 1]),
     };
   }, [history, timeRange]);
 
-  // 2. Dynamic Y-axis domain & summary stats calculated AFTER time filtering
-  const { yDomain, stats } = useMemo(() => {
-    const validValues = filteredReadings
-      .map((r) => r[selectedSensor])
-      .filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
+  // 2. Per-sensor statistics & scaleGroup axis domains
+  const { sensorStats, axisGroups, sensorToAxisId } = useMemo(() => {
+    const statsMap = new Map<
+      SensorKey,
+      {
+        min: number | null;
+        max: number | null;
+        avg: number | null;
+        current: number | null;
+        domain: [number, number];
+      }
+    >();
 
-    if (validValues.length === 0) {
-      return {
-        yDomain: [0, 100] as [number, number],
-        stats: { min: null, max: null, avg: null, current: null },
-      };
+    const groupValues = new Map<string, { keys: SensorKey[]; vals: number[] }>();
+
+    for (const key of selectedSensors) {
+      const validValues: number[] = [];
+      for (let i = 0; i < filteredReadings.length; i++) {
+        const v = filteredReadings[i][key];
+        if (v !== null && v !== undefined && Number.isFinite(v)) {
+          validValues.push(v);
+        }
+      }
+
+      if (validValues.length === 0) {
+        const emptyDom = calculateSensorDomain(key, []);
+        statsMap.set(key, {
+          min: null,
+          max: null,
+          avg: null,
+          current: null,
+          domain: emptyDom,
+        });
+      } else {
+        let min = validValues[0];
+        let max = validValues[0];
+        let sum = 0;
+        for (let i = 0; i < validValues.length; i++) {
+          const v = validValues[i];
+          if (v < min) min = v;
+          if (v > max) max = v;
+          sum += v;
+        }
+        const dom = calculateSensorDomain(key, validValues);
+        statsMap.set(key, {
+          min,
+          max,
+          avg: sum / validValues.length,
+          current: validValues[validValues.length - 1],
+          domain: dom,
+        });
+      }
+
+      const scaleGrp = SENSOR_CONFIG_MAP[key].scaleGroup;
+      if (!groupValues.has(scaleGrp)) {
+        groupValues.set(scaleGrp, { keys: [], vals: [] });
+      }
+      const g = groupValues.get(scaleGrp)!;
+      g.keys.push(key);
+      for (const v of validValues) g.vals.push(v);
     }
 
-    let min = validValues[0];
-    let max = validValues[0];
-    let sum = 0;
-    for (let i = 0; i < validValues.length; i++) {
-      const v = validValues[i];
-      if (v < min) min = v;
-      if (v > max) max = v;
-      sum += v;
-    }
-    const avg = sum / validValues.length;
-    const current = validValues[validValues.length - 1];
+    const groups: AxisGroupInfo[] = [];
+    const sToAxis = new Map<SensorKey, string>();
 
-    const domain = calculateSensorDomain(selectedSensor, validValues);
+    for (const [scaleGrp, info] of groupValues.entries()) {
+      const repKey = info.keys[0];
+      const domain = calculateSensorDomain(repKey, info.vals);
+      groups.push({
+        axisId: scaleGrp,
+        representativeKey: repKey,
+        sensorKeys: info.keys,
+        domain,
+        color: SENSOR_CONFIG_MAP[repKey].chartColor,
+      });
+      for (const k of info.keys) {
+        sToAxis.set(k, scaleGrp);
+      }
+    }
 
     return {
-      yDomain: domain,
-      stats: { min, max, avg, current },
+      sensorStats: statsMap,
+      axisGroups: groups,
+      sensorToAxisId: sToAxis,
     };
-  }, [filteredReadings, selectedSensor]);
+  }, [filteredReadings, selectedSensors]);
 
-  // 3. Downsample for chart rendering performance ONLY without altering raw readings
-  const maxPoints = 1200;
-  const step = Math.max(1, Math.ceil(filteredReadings.length / maxPoints));
-  const chartData = filteredReadings
-    .filter((_, i) => i % step === 0 || i === filteredReadings.length - 1)
-    .map((r) => ({
-      time: formatAxisTime(r, timeRange),
-      value: r[selectedSensor],
-      raw: r,
-    }));
+  // 3. Spike-preserving min-max downsampling & optional 0–100% normalization
+  const chartData = useMemo(() => {
+    const sampled = downsampleReadingsMinMax(filteredReadings, selectedSensors, 1200);
+    const isNorm = selectedSensors.length > 1 && scaleMode === 'normalized';
+
+    return sampled.map((r, idx) => {
+      const row: Record<string, unknown> = {
+        idx,
+        time: formatAxisTime(r, timeRange),
+        __raw: r,
+      };
+      for (const key of selectedSensors) {
+        const rawVal = r[key];
+        if (rawVal === null || rawVal === undefined || !Number.isFinite(rawVal)) {
+          row[key] = null;
+          continue;
+        }
+        if (!isNorm) {
+          row[key] = rawVal;
+        } else {
+          const st = sensorStats.get(key);
+          const dMin = st?.min ?? 0;
+          const dMax = st?.max ?? 100;
+          const span = dMax - dMin;
+          row[key] = span <= 1e-9 ? 50 : Number((((rawVal - dMin) / span) * 100).toFixed(2));
+        }
+      }
+      return row;
+    });
+  }, [filteredReadings, selectedSensors, timeRange, scaleMode, sensorStats]);
+
+  // Ensure highlighted spike is visible by expanding to ALL if outside current range
+  useEffect(() => {
+    if (!highlightedSpikeId || history.length === 0) return;
+    const target = spikeEvents.find((e) => e.id === highlightedSpikeId);
+    if (!target) return;
+    const latestMs = getReadingTime(history[history.length - 1]);
+    const dur = TIME_RANGE_CONFIGS[timeRange].durationMs;
+    if (dur !== null && target.peak_time_ms < latestMs - dur) {
+      setTimeRange('ALL');
+    }
+  }, [highlightedSpikeId, spikeEvents, history, timeRange]);
+
+  // Map spike events onto rendered chartData x-labels
+  const spikeMarkers = useMemo(() => {
+    if (chartData.length === 0 || spikeEvents.length === 0) return [];
+    const firstRaw = chartData[0].__raw as SensorReading;
+    const lastRaw = chartData[chartData.length - 1].__raw as SensorReading;
+    const minMs = getReadingTime(firstRaw);
+    const maxMs = getReadingTime(lastRaw);
+
+    return spikeEvents
+      .filter(
+        (ev) =>
+          ev.category !== 'Hardware Read Artifact' &&
+          ev.peak_time_ms >= minMs &&
+          ev.peak_time_ms <= maxMs,
+      )
+      .slice(0, 20)
+      .map((ev) => {
+        let bestLabel = String(chartData[0].time);
+        let bestDiff = Infinity;
+        for (const pt of chartData) {
+          const r = pt.__raw as SensorReading;
+          const diff = Math.abs(getReadingTime(r) - ev.peak_time_ms);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestLabel = String(pt.time);
+          }
+        }
+        return {
+          id: ev.id,
+          xLabel: bestLabel,
+          severity: ev.severity,
+          category: ev.category,
+          isHighlighted: ev.id === highlightedSpikeId,
+        };
+      });
+  }, [chartData, spikeEvents, highlightedSpikeId]);
+
+  const isMulti = selectedSensors.length > 1;
+  const isNormalized = isMulti && scaleMode === 'normalized';
+
+  const removeChip = (key: SensorKey) => {
+    if (selectedSensors.length <= 1) return;
+    setSelectedSensors(selectedSensors.filter((k) => k !== key));
+  };
 
   return (
-    <section className="bg-white rounded-2xl border border-sage-200/30 shadow-soft p-5 sm:p-6 mb-8">
-      {/* ── Header row: Title & Sensor Selector ───────────── */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+    <section className="bg-white rounded-2xl border border-sage-200/40 shadow-soft p-5 sm:p-6 mb-8">
+      {/* ── Header row: Title + Scale Mode + Multi-Select Dropdown ── */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-4">
         <div>
-          <h2 className="font-display text-xl font-semibold text-gray-800">Sensor History</h2>
-          <p className="text-xs text-gray-400 font-light">
-            {sourceSummary} · {history.length.toLocaleString()} total records
+          <div className="flex items-center gap-2">
+            <h2 className="font-display text-xl font-semibold text-gray-800">
+              Multi-Sensor Telemetry Overlay
+            </h2>
+            {isMulti && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-sage-100 text-sage-800">
+                <Layers className="w-3 h-3" /> {selectedSensors.length} active
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-gray-400 font-light mt-0.5">
+            {sourceSummary} · {history.length.toLocaleString()} total records · Min-max spike-preserving render
           </p>
         </div>
-        <select
-          value={selectedSensor}
-          onChange={(e) => setSelectedSensor(e.target.value as SensorKey)}
-          className="bg-sage-50 border border-sage-200/50 rounded-xl px-4 py-2 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-sage-300/60 cursor-pointer transition-shadow"
-        >
-          {SENSOR_CONFIGS.map((c) => (
-            <option key={c.key} value={c.key}>
-              {c.displayName} ({c.unit})
-            </option>
-          ))}
-        </select>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isMulti && (
+            <div className="inline-flex p-0.5 bg-sage-50 border border-sage-200/60 rounded-xl text-xs">
+              <button
+                type="button"
+                onClick={() => setScaleMode('autofit')}
+                className={`px-2.5 py-1 rounded-lg font-medium transition-all ${
+                  scaleMode === 'autofit'
+                    ? 'bg-white text-sage-800 shadow-sm'
+                    : 'text-gray-500 hover:text-gray-700'
+                }`}
+                title="Give each physical unit its own auto-scaled Y-axis"
+              >
+                Auto-Fit Axes
+              </button>
+              <button
+                type="button"
+                onClick={() => setScaleMode('normalized')}
+                className={`px-2.5 py-1 rounded-lg font-medium transition-all ${
+                  scaleMode === 'normalized'
+                    ? 'bg-white text-sage-800 shadow-sm'
+                    : 'text-gray-500 hover:text-gray-700'
+                }`}
+                title="Normalize all selected curves to 0–100% to compare shapes directly"
+              >
+                Normalized %
+              </button>
+            </div>
+          )}
+
+          <SensorMultiSelect
+            selectedSensors={selectedSensors}
+            onChange={setSelectedSensors}
+            presentSensors={presentSensors}
+          />
+        </div>
       </div>
 
-      {/* ── Time-range selector & range information ───────── */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-5 pb-4 border-b border-sage-100/50">
-        {/* Segmented Time-Range Buttons */}
+      {/* ── Selected Sensor Chips ─────────────────────────────── */}
+      <div className="flex flex-wrap items-center gap-1.5 mb-4">
+        {selectedSensors.map((key) => {
+          const cfg = SENSOR_CONFIG_MAP[key];
+          return (
+            <span
+              key={key}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border bg-white shadow-sm"
+              style={{ borderColor: cfg.borderColor }}
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                style={{ backgroundColor: cfg.chartColor }}
+              />
+              <span className="text-gray-700">{cfg.displayName}</span>
+              <span className="text-[10px] text-gray-400">({cfg.unit})</span>
+              {selectedSensors.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => removeChip(key)}
+                  className="ml-0.5 text-gray-400 hover:text-gray-700 transition-colors"
+                  title={`Remove ${cfg.displayName}`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </span>
+          );
+        })}
+      </div>
+
+      {/* ── Time-Range Selector & Range Info ──────────────────── */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-5 pb-4 border-b border-sage-100/60">
         <div className="inline-flex p-1 bg-sage-50/80 border border-sage-200/40 rounded-xl gap-1 overflow-x-auto">
           {TIME_RANGE_LIST.map((opt) => {
             const isActive = timeRange === opt.key;
@@ -173,14 +435,16 @@ export function HistoryChart({ history }: HistoryChartProps) {
           })}
         </div>
 
-        {/* Time-Range Information */}
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-gray-500 font-light">
           <span>
             Showing: <strong className="font-medium text-gray-700">{rangeLabel}</strong>
           </span>
           <span className="text-gray-300">·</span>
           <span>
-            Readings: <strong className="font-medium text-gray-700 tabular-nums">{filteredReadings.length.toLocaleString()}</strong>
+            Readings:{' '}
+            <strong className="font-medium text-gray-700 tabular-nums">
+              {filteredReadings.length.toLocaleString()}
+            </strong>
           </span>
           {fromStr && toStr && (
             <>
@@ -197,112 +461,205 @@ export function HistoryChart({ history }: HistoryChartProps) {
         </div>
       </div>
 
-      {/* ── Chart Container with Dynamic Y-axis ────────────── */}
-      <div className="h-72 sm:h-80">
+      {/* ── Single-Canvas ComposedChart ───────────────────────── */}
+      <div className="h-80 sm:h-96">
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={chartData} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
+          <ComposedChart data={chartData} margin={{ top: 10, right: 16, left: 0, bottom: 4 }}>
             <defs>
-              <linearGradient id={`grad-${selectedSensor}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor={config.chartColor} stopOpacity={0.2} />
-                <stop offset="95%" stopColor={config.chartColor} stopOpacity={0.02} />
-              </linearGradient>
+              {selectedSensors.map((k) => {
+                const c = SENSOR_CONFIG_MAP[k];
+                return (
+                  <linearGradient key={k} id={`grad-${k}`} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor={c.chartColor} stopOpacity={0.22} />
+                    <stop offset="95%" stopColor={c.chartColor} stopOpacity={0.02} />
+                  </linearGradient>
+                );
+              })}
             </defs>
+
             <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+            {spikeMarkers.map((mk) => (
+              <ReferenceLine
+                key={mk.id}
+                yAxisId={isNormalized ? 'norm' : axisGroups[0]?.axisId}
+                x={mk.xLabel}
+                stroke={
+                  mk.severity === 'critical'
+                    ? '#dc2626'
+                    : mk.severity === 'warning'
+                      ? '#d97706'
+                      : '#0284c7'
+                }
+                strokeWidth={mk.isHighlighted ? 2.5 : 1.3}
+                strokeDasharray={mk.isHighlighted ? undefined : '4 4'}
+              />
+            ))}
             <XAxis
               dataKey="time"
-              tick={{ fontSize: 11, fill: '#aaa' }}
+              tick={{ fontSize: 11, fill: '#999' }}
               tickLine={false}
               axisLine={{ stroke: '#eee' }}
               interval="preserveStartEnd"
             />
-            <YAxis
-              domain={yDomain}
-              tick={{ fontSize: 11, fill: '#aaa' }}
-              tickLine={false}
-              axisLine={{ stroke: '#eee' }}
-              width={65}
-              tickFormatter={(v: number) => {
-                if (v == null || !Number.isFinite(v)) return '';
-                if (selectedSensor === 'mq2Voltage') return v.toFixed(3);
-                if (Math.abs(v) < 10) return v.toFixed(1);
-                if (Math.abs(v) >= 1000) return Math.round(v).toLocaleString();
-                return Number(v.toFixed(1)).toString();
-              }}
-            />
+
+            {isNormalized ? (
+              <YAxis
+                yAxisId="norm"
+                domain={[0, 100]}
+                tick={{ fontSize: 11, fill: '#7A8F5C' }}
+                tickLine={false}
+                axisLine={{ stroke: '#eee' }}
+                width={52}
+                tickFormatter={(v: number) => `${Math.round(v)}%`}
+              />
+            ) : (
+              axisGroups.map((grp, idx) => (
+                <YAxis
+                  key={grp.axisId}
+                  yAxisId={grp.axisId}
+                  orientation={idx === 1 ? 'right' : 'left'}
+                  hide={idx > 1}
+                  domain={grp.domain}
+                  tick={{ fontSize: 11, fill: axisGroups.length > 1 ? grp.color : '#888' }}
+                  tickLine={false}
+                  axisLine={{ stroke: '#eee' }}
+                  width={64}
+                  tickFormatter={(v: number) => formatYAxisTick(grp.representativeKey, v)}
+                />
+              ))
+            )}
+
             <Tooltip
-              contentStyle={{
-                backgroundColor: 'rgba(255,255,255,0.96)',
-                border: `1px solid ${config.borderColor}`,
-                borderRadius: '12px',
-                boxShadow: '0 4px 16px rgba(0,0,0,0.06)',
-                fontSize: '13px',
-                padding: '10px 14px',
+              content={({ active, payload, label }) => {
+                if (!active || !payload || payload.length === 0) return null;
+                const rawReading = payload[0]?.payload?.__raw as SensorReading | undefined;
+                return (
+                  <div className="bg-white/95 backdrop-blur-sm border border-sage-200 rounded-xl shadow-lg px-3.5 py-2.5 text-xs space-y-1.5 min-w-[200px]">
+                    <div className="font-semibold text-gray-700 border-b border-gray-100 pb-1">
+                      Time: {label}
+                    </div>
+                    {selectedSensors.map((k) => {
+                      const cfg = SENSOR_CONFIG_MAP[k];
+                      const actualVal = rawReading ? rawReading[k] : null;
+                      const formatted = formatSensorValue(k, actualVal, { includeUnit: true });
+                      return (
+                        <div key={k} className="flex items-center justify-between gap-4">
+                          <span className="inline-flex items-center gap-1.5 text-gray-600">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={{ backgroundColor: cfg.chartColor }}
+                            />
+                            {cfg.shortName}:
+                          </span>
+                          <span className="font-semibold text-gray-900 tabular-nums">
+                            {formatted.text}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
               }}
-              formatter={(value: number | string | Array<number | string>) => [
-                value != null && typeof value === 'number'
-                  ? `${value.toLocaleString(undefined, { maximumFractionDigits: selectedSensor === 'mq2Voltage' ? 3 : 2 })} ${config.unit}`
-                  : 'No data',
-                config.displayName,
-              ]}
-              labelFormatter={(label: string) => `Time: ${label}`}
             />
-            <Area
-              type="monotone"
-              dataKey="value"
-              stroke={config.chartColor}
-              strokeWidth={2.5}
-              fill={`url(#grad-${selectedSensor})`}
-              dot={false}
-              connectNulls={false}
-              activeDot={{ r: 5, strokeWidth: 2, stroke: '#fff', fill: config.chartColor }}
-            />
-          </AreaChart>
+
+            {!isMulti ? (
+              <Area
+                type="monotone"
+                yAxisId={sensorToAxisId.get(selectedSensors[0]) || axisGroups[0]?.axisId}
+                dataKey={selectedSensors[0]}
+                stroke={SENSOR_CONFIG_MAP[selectedSensors[0]].chartColor}
+                strokeWidth={2.4}
+                fill={`url(#grad-${selectedSensors[0]})`}
+                dot={false}
+                connectNulls={false}
+                isAnimationActive={false}
+                activeDot={{
+                  r: 5,
+                  strokeWidth: 2,
+                  stroke: '#fff',
+                  fill: SENSOR_CONFIG_MAP[selectedSensors[0]].chartColor,
+                }}
+              />
+            ) : (
+              selectedSensors.map((k) => {
+                const cfg = SENSOR_CONFIG_MAP[k];
+                const axisId = isNormalized ? 'norm' : sensorToAxisId.get(k) || axisGroups[0]?.axisId;
+                return (
+                  <Line
+                    key={k}
+                    type="monotone"
+                    yAxisId={axisId}
+                    dataKey={k}
+                    stroke={cfg.chartColor}
+                    strokeWidth={2.2}
+                    dot={false}
+                    connectNulls={false}
+                    isAnimationActive={false}
+                    activeDot={{ r: 4.5, strokeWidth: 2, stroke: '#fff', fill: cfg.chartColor }}
+                  />
+                );
+              })
+            )}
+          </ComposedChart>
         </ResponsiveContainer>
       </div>
 
-      {/* ── Sensor Statistics & Active Y-Axis Scale Summary ── */}
-      {stats.current !== null && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-4 pt-3 border-t border-sage-100/40 text-xs">
-          <div className="flex items-center gap-1.5">
-            <span className="text-gray-400">Current:</span>
-            <span className="font-semibold text-gray-700 tabular-nums">
-              {stats.current.toLocaleString(undefined, { maximumFractionDigits: selectedSensor === 'mq2Voltage' ? 3 : 1 })}{' '}
-              {config.unit}
-            </span>
-          </div>
-          <span className="text-gray-300">|</span>
-          <div className="flex items-center gap-1.5">
-            <span className="text-gray-400">Min:</span>
-            <span className="font-medium text-gray-600 tabular-nums">
-              {stats.min?.toLocaleString(undefined, { maximumFractionDigits: selectedSensor === 'mq2Voltage' ? 3 : 1 })}{' '}
-              {config.unit}
-            </span>
-          </div>
-          <span className="text-gray-300">|</span>
-          <div className="flex items-center gap-1.5">
-            <span className="text-gray-400">Avg:</span>
-            <span className="font-medium text-gray-600 tabular-nums">
-              {stats.avg?.toLocaleString(undefined, { maximumFractionDigits: selectedSensor === 'mq2Voltage' ? 3 : 1 })}{' '}
-              {config.unit}
-            </span>
-          </div>
-          <span className="text-gray-300">|</span>
-          <div className="flex items-center gap-1.5">
-            <span className="text-gray-400">Max:</span>
-            <span className="font-medium text-gray-600 tabular-nums">
-              {stats.max?.toLocaleString(undefined, { maximumFractionDigits: selectedSensor === 'mq2Voltage' ? 3 : 1 })}{' '}
-              {config.unit}
-            </span>
-          </div>
-          <span className="text-gray-300">|</span>
-          <div className="flex items-center gap-1.5">
-            <span className="text-gray-400">Y-Axis Scale:</span>
-            <span className="font-mono text-[11px] text-sage-700 bg-sage-50 px-2 py-0.5 rounded-md border border-sage-200/50 tabular-nums font-medium">
-              {yDomain[0]} – {yDomain[1]} {config.unit}
-            </span>
-          </div>
-        </div>
-      )}
+      {/* ── Per-Sensor Summary Stats & Y-Axis Scales ──────────── */}
+      <div className="mt-4 pt-3 border-t border-sage-100/60 space-y-2">
+        {selectedSensors.map((key) => {
+          const cfg = SENSOR_CONFIG_MAP[key];
+          const st = sensorStats.get(key);
+          if (!st || st.current === null) return null;
+
+          const curStr = formatSensorValue(key, st.current, { includeUnit: true }).text;
+          const minStr = formatSensorValue(key, st.min, { includeUnit: true }).text;
+          const avgStr = formatSensorValue(key, st.avg, { includeUnit: true }).text;
+          const maxStr = formatSensorValue(key, st.max, { includeUnit: true }).text;
+          const domMinStr = formatSensorValue(key, st.domain[0], { includeUnit: false }).text;
+          const domMaxStr = formatSensorValue(key, st.domain[1], { includeUnit: true }).text;
+
+          return (
+            <div
+              key={key}
+              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs bg-sage-50/40 rounded-xl px-3 py-2 border border-sage-100/60"
+            >
+              <div className="flex items-center gap-2 min-w-[155px]">
+                <span
+                  className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                  style={{ backgroundColor: cfg.chartColor }}
+                />
+                <span className="font-semibold text-gray-800">{cfg.displayName}</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>
+                  <span className="text-gray-400">Current: </span>
+                  <strong className="text-gray-800 tabular-nums">{curStr}</strong>
+                </span>
+                <span className="text-gray-300">|</span>
+                <span>
+                  <span className="text-gray-400">Min: </span>
+                  <span className="font-medium text-gray-600 tabular-nums">{minStr}</span>
+                </span>
+                <span className="text-gray-300">|</span>
+                <span>
+                  <span className="text-gray-400">Avg: </span>
+                  <span className="font-medium text-gray-600 tabular-nums">{avgStr}</span>
+                </span>
+                <span className="text-gray-300">|</span>
+                <span>
+                  <span className="text-gray-400">Max: </span>
+                  <span className="font-medium text-gray-600 tabular-nums">{maxStr}</span>
+                </span>
+                <span className="text-gray-300">|</span>
+                <span className="font-mono text-[11px] text-sage-700 bg-white px-2 py-0.5 rounded border border-sage-200/60 tabular-nums">
+                  {isNormalized ? '0 – 100% (norm)' : `${domMinStr} – ${domMaxStr}`}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }

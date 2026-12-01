@@ -1,35 +1,50 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import type { SensorReading, ConnectionState, DatasetInfo, ImportProgress, ImportOptions } from '../types';
-import { getReadingTime } from '../types';
-import { loadAllData, importCsvFile, deleteDataset as deleteDs, exportCombinedCsv as exportCsv } from '../services/dataManager';
-import { generateDemoReading, generateDemoHistory } from '../services/demoData';
 import {
-  saveDataset,
-  getAllDatasets,
-  getDataset,
-  deleteDataset as dbDeleteDataset,
-  exportDatasetAsCSV,
-  normalizeToStoredDataset,
-  datasetRowsToReadings,
-  type StoredDataset,
-} from '../db/datasetDB';
+  getReadingTime,
+  type ConnectionState,
+  type DatasetInfo,
+  type ImportOptions,
+  type ImportProgress,
+  type SensorReading,
+  type ThingSpeakStatusSummary,
+} from '../types';
+import {
+  ensureBundledCsv,
+  exportReadingsAsCsv,
+  importCsvFile,
+  loadLiveAndDatasets,
+} from '../services/dataManager';
+import * as store from '../services/localDataStore';
+import { BUNDLED_DATASET_ID } from '../services/csvData';
+import { generateDemoHistory, generateDemoReading } from '../services/demoData';
+import { ingestRowsToMl } from '../services/mlApi';
 
-const REFRESH_INTERVAL = Number(import.meta.env.VITE_REFRESH_INTERVAL_MS || 10_000);
+const REFRESH_INTERVAL = Number(import.meta.env.VITE_REFRESH_INTERVAL_MS || 15_000);
 const INACTIVITY_TIMEOUT_MS = Number(import.meta.env.VITE_INACTIVITY_TIMEOUT_MS || 20 * 60 * 1000);
+const MAX_LIVE_BUFFER = 5000;
 
-function newSessionId(): string {
-  return `${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+const EMPTY_TS_STATUS: ThingSpeakStatusSummary = { configuredCount: 0, onlineCount: 0, channels: [] };
+
+function sortReadings(rows: SensorReading[]): SensorReading[] {
+  return [...rows].sort((a, b) => getReadingTime(a) - getReadingTime(b));
 }
 
-function readingIdentity(r: SensorReading): string {
-  return `${r.timestamp}|${r.timeMs ?? ''}`;
+/** Merge incoming ThingSpeak rows into the live buffer, de-duplicated by timestamp. */
+function mergeLive(prev: SensorReading[], incoming: SensorReading[]): SensorReading[] {
+  if (incoming.length === 0) return prev;
+  const byTime = new Map<number, SensorReading>();
+  for (const r of prev) byTime.set(getReadingTime(r), r);
+  for (const r of incoming) byTime.set(getReadingTime(r), r);
+  const merged = sortReadings([...byTime.values()]);
+  return merged.length > MAX_LIVE_BUFFER ? merged.slice(-MAX_LIVE_BUFFER) : merged;
 }
 
 export function useSensorData() {
-  const [latestReading, setLatestReading] = useState<SensorReading | null>(null);
   const [liveRecords, setLiveRecords] = useState<SensorReading[]>([]);
-  const [activeDataset, setActiveDataset] = useState<StoredDataset | null>(null);
-  const [storedDatasets, setStoredDatasets] = useState<StoredDataset[]>([]);
+  const [liveLatest, setLiveLatest] = useState<SensorReading | null>(null);
+  const [activeDataset, setActiveDataset] = useState<DatasetInfo | null>(null);
+  const [activeReadings, setActiveReadings] = useState<SensorReading[]>([]);
+  const [storedDatasets, setStoredDatasets] = useState<DatasetInfo[]>([]);
 
   const [isDemo, setIsDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,308 +52,198 @@ export function useSensorData() {
   const [isLoading, setIsLoading] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>('offline');
-  const [datasets, setDatasets] = useState<DatasetInfo[]>([]);
+  const [thingSpeakStatus, setThingSpeakStatus] = useState<ThingSpeakStatusSummary>(EMPTY_TS_STATUS);
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
 
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const inactivityCheckRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const lastLiveActivityRef = useRef<number>(Date.now());
-  const hasNewLiveRecordsRef = useRef<boolean>(false);
-  const isFinalizingRef = useRef<boolean>(false);
   const liveRecordsRef = useRef<SensorReading[]>([]);
-  const liveSessionIdRef = useRef<string>(newSessionId());
-  const exportedSessionIdRef = useRef<string | null>(null);
+  const lastLiveActivityRef = useRef<number>(Date.now());
+  const savedCountRef = useRef<number>(0);
+  const autoOpenedBaselineRef = useRef(false);
 
   useEffect(() => {
     liveRecordsRef.current = liveRecords;
   }, [liveRecords]);
 
-  /* ── 1. Load Stored Datasets from IndexedDB (SmartFarmingDB) ── */
+  /* ── Datasets ─────────────────────────────────────────── */
 
   const refreshStoredDatasets = useCallback(async () => {
     try {
-      const all = await getAllDatasets();
+      const all = await store.listDatasets();
       setStoredDatasets(all);
       return all;
     } catch (err) {
-      console.error('Failed to load datasets from SmartFarmingDB:', err);
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Could not load stored datasets from IndexedDB.',
-      );
+      setError(err instanceof Error ? err.message : 'Could not read IndexedDB.');
       return [];
     }
   }, []);
 
-  useEffect(() => {
-    void refreshStoredDatasets();
-  }, [refreshStoredDatasets]);
+  const loadStoredDataset = useCallback(async (id: string) => {
+    try {
+      const meta = await store.getDatasetMeta(id);
+      if (!meta) {
+        setError('Dataset not found in IndexedDB.');
+        return;
+      }
+      const rows = sortReadings(await store.loadReadingsByDataset(id));
+      if (rows.length === 0) {
+        setError(`Dataset "${meta.name}" has no rows.`);
+        return;
+      }
+      setActiveReadings(rows);
+      setActiveDataset(meta);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load dataset.');
+    }
+  }, []);
 
-  /* ── 2. Fetch Live / Unified Data ─────────────────────────── */
+  const returnToLiveSession = useCallback(() => {
+    setActiveDataset(null);
+    setActiveReadings([]);
+  }, []);
+
+  /* ── Live fetch ───────────────────────────────────────── */
 
   const fetchData = useCallback(async () => {
     if (isDemo) return;
     setIsLoading(true);
     try {
-      const result = await loadAllData();
-
-      if (result.latestReading) {
-        setLatestReading(result.latestReading);
-      }
-
+      const result = await loadLiveAndDatasets();
+      setThingSpeakStatus(result.thingSpeakStatus);
       setConnectionState(result.connectionState);
-      setDatasets(result.datasets);
+      setStoredDatasets(result.datasets);
 
-      // Live session is only the buffer of new telemetry since this dashboard session
-      // started (or since the last finalize). Do not dump ThingsBoard/CSV history into it.
-      setLiveRecords((prev) => {
-        const incoming = result.latestReading;
-        if (!incoming || incoming.source !== 'thingsboard') {
-          return prev;
-        }
-        const lastItem = prev[prev.length - 1];
-        if (lastItem && readingIdentity(lastItem) === readingIdentity(incoming)) {
-          return prev;
-        }
-        if (lastItem && getReadingTime(incoming) <= getReadingTime(lastItem)) {
-          return prev;
-        }
-        lastLiveActivityRef.current = Date.now();
-        hasNewLiveRecordsRef.current = true;
-        return [...prev, incoming];
-      });
-
-      if (result.connectionState === 'no-data') {
-        setError((prev) => prev ?? 'No data available — import a CSV or connect ThingsBoard.');
-      } else {
-        setError(null);
+      if (result.liveLatest) {
+        setLiveLatest(result.liveLatest);
+        setLiveRecords((prev) => {
+          const next = mergeLive(prev, result.liveHistory);
+          if (next.length !== prev.length) lastLiveActivityRef.current = Date.now();
+          return next;
+        });
       }
 
+      // With no live stream, open the bundled baseline once so the dashboard isn't empty.
+      if (
+        !result.liveLatest &&
+        !autoOpenedBaselineRef.current &&
+        result.datasets.some((d) => d.id === BUNDLED_DATASET_ID)
+      ) {
+        autoOpenedBaselineRef.current = true;
+        setActiveDataset((current) => {
+          if (!current) void loadStoredDataset(BUNDLED_DATASET_ID);
+          return current;
+        });
+      }
+
+      setError(result.connectionState === 'no-data' ? 'No data yet — import a CSV or configure ThingSpeak.' : null);
       setLastUpdated(new Date());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to retrieve sensor data.');
     } finally {
       setIsLoading(false);
     }
-  }, [isDemo]);
+  }, [isDemo, loadStoredDataset]);
 
-  /* ── 3. Demo Mode ─────────────────────────────────────────── */
+  /* ── Demo mode ────────────────────────────────────────── */
 
-  const fetchDemoData = useCallback(() => {
-    const demoReading = generateDemoReading();
-    setLatestReading(demoReading);
-    setLiveRecords((prev) => {
-      const next = [...prev, demoReading];
-      lastLiveActivityRef.current = Date.now();
-      hasNewLiveRecordsRef.current = true;
-      return next.slice(-200);
-    });
-    setConnectionState('offline');
+  useEffect(() => {
+    if (!isDemo) return;
+    const seed = generateDemoHistory(60);
+    setLiveRecords(seed);
+    setLiveLatest(seed[seed.length - 1]);
+    setActiveDataset(null);
+    setActiveReadings([]);
     setError(null);
-    setLastUpdated(new Date());
-  }, []);
 
-  /* ── 4. Automatic & Manual Session Finalization ───────────── */
-
-  const beginNewLiveSession = useCallback(() => {
-    setLiveRecords([]);
-    liveRecordsRef.current = [];
-    hasNewLiveRecordsRef.current = false;
-    lastLiveActivityRef.current = Date.now();
-    liveSessionIdRef.current = newSessionId();
-  }, []);
-
-  const finalizeLiveSession = useCallback(
-    async (reason: 'inactivity' | 'manual' = 'manual', customName?: string) => {
-      const records = liveRecordsRef.current;
-
-      // Empty-session protection
-      if (records.length === 0) {
-        return;
-      }
-
-      const sessionId = liveSessionIdRef.current;
-
-      // Prevent the same live session from being exported twice
-      if (exportedSessionIdRef.current === sessionId || isFinalizingRef.current) {
-        return;
-      }
-      isFinalizingRef.current = true;
-
-      try {
-        const now = new Date();
-        const dateStr = now.toLocaleDateString();
-        const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const name =
-          customName ||
-          (reason === 'inactivity'
-            ? `Live Session (Auto-saved ${dateStr} ${timeStr})`
-            : `Live Session (${dateStr} ${timeStr})`);
-
-        const dataset = normalizeToStoredDataset(name, records);
-
-        // IndexedDB first — never clear live data if this fails
-        await saveDataset(dataset);
-        exportedSessionIdRef.current = sessionId;
-
-        let csvOk = true;
-        try {
-          exportDatasetAsCSV(dataset);
-        } catch (csvErr) {
-          csvOk = false;
-          console.error('CSV download failed after IndexedDB save:', csvErr);
-        }
-
-        beginNewLiveSession();
-
-        const updated = await refreshStoredDatasets();
-        setStoredDatasets(updated);
-
-        setSessionMessage(
-          csvOk
-            ? reason === 'inactivity'
-              ? `Live session inactive for 20 minutes — saved ${dataset.recordCount.toLocaleString()} readings to IndexedDB and downloaded CSV.`
-              : `Live session finalized — saved ${dataset.recordCount.toLocaleString()} readings to IndexedDB and downloaded CSV.`
-            : `Saved ${dataset.recordCount.toLocaleString()} readings to IndexedDB, but CSV download failed. Use Download CSV in Stored Datasets.`,
-        );
-        setError(null);
-      } catch (err) {
-        console.error('Failed to finalize live session:', err);
-        setError(
-          err instanceof Error
-            ? `Failed to save dataset to IndexedDB. Live data was kept. ${err.message}`
-            : 'Failed to save dataset to IndexedDB. Live data was kept — you can still export CSV manually.',
-        );
-      } finally {
-        isFinalizingRef.current = false;
-      }
-    },
-    [beginNewLiveSession, refreshStoredDatasets],
-  );
-
-  /* ── 5. Inactivity Monitor Interval ───────────────────────── */
+    const startMs = Date.now() - 59 * 15_000;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const r = generateDemoReading(now, now - startMs);
+      setLiveLatest(r);
+      setLiveRecords((prev) => [...prev, r].slice(-600));
+      lastLiveActivityRef.current = now;
+      setLastUpdated(new Date());
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [isDemo]);
 
   useEffect(() => {
     if (isDemo) return;
+    void ensureBundledCsv().then(() => fetchData());
+    const timer = setInterval(() => void fetchData(), REFRESH_INTERVAL);
+    return () => clearInterval(timer);
+  }, [isDemo, fetchData]);
 
-    inactivityCheckRef.current = setInterval(() => {
-      const now = Date.now();
-      const elapsed = now - lastLiveActivityRef.current;
+  /* ── Session finalization ─────────────────────────────── */
 
-      if (
-        elapsed >= INACTIVITY_TIMEOUT_MS &&
-        liveRecordsRef.current.length > 0 &&
-        hasNewLiveRecordsRef.current &&
-        exportedSessionIdRef.current !== liveSessionIdRef.current &&
-        !isFinalizingRef.current
-      ) {
+  const finalizeLiveSession = useCallback(
+    async (reason: 'inactivity' | 'manual' = 'manual') => {
+      const records = liveRecordsRef.current.filter((r) => r.source === 'thingspeak' || r.source === 'demo');
+      const unsaved = records.slice(savedCountRef.current);
+      if (unsaved.length === 0) return;
+
+      try {
+        const stamp = new Date();
+        const label = `${stamp.toLocaleDateString()} ${stamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+        const id = `session_${stamp.getTime()}`;
+        const name = reason === 'inactivity' ? `Live Session (auto-saved ${label})` : `Live Session (${label})`;
+        const info = store.buildDatasetInfo(id, name, 'thingspeak', unsaved);
+        await store.saveCompleteDataset(info, unsaved);
+        savedCountRef.current = records.length;
+        exportReadingsAsCsv(unsaved, name);
+        await refreshStoredDatasets();
+        setSessionMessage(`Saved ${unsaved.length.toLocaleString()} live readings to IndexedDB and downloaded a CSV.`);
+      } catch (err) {
+        setError(err instanceof Error ? `Could not save session: ${err.message}` : 'Could not save session.');
+      }
+    },
+    [refreshStoredDatasets],
+  );
+
+  useEffect(() => {
+    if (isDemo) return;
+    const timer = setInterval(() => {
+      const idle = Date.now() - lastLiveActivityRef.current;
+      if (idle >= INACTIVITY_TIMEOUT_MS && liveRecordsRef.current.length > savedCountRef.current) {
         void finalizeLiveSession('inactivity');
       }
     }, 15_000);
-
-    return () => {
-      if (inactivityCheckRef.current) clearInterval(inactivityCheckRef.current);
-    };
+    return () => clearInterval(timer);
   }, [isDemo, finalizeLiveSession]);
 
-  /* ── 6. Initial Load + Telemetry Auto-Refresh ─────────────── */
-
-  useEffect(() => {
-    if (isDemo) {
-      const demoHistory = generateDemoHistory(50);
-      setLiveRecords(demoHistory);
-      setLatestReading(demoHistory[demoHistory.length - 1]);
-      intervalRef.current = setInterval(fetchDemoData, 3000);
-      return () => {
-        if (intervalRef.current) clearInterval(intervalRef.current);
-      };
-    }
-
-    void fetchData();
-
-    intervalRef.current = setInterval(() => {
-      void fetchData();
-    }, REFRESH_INTERVAL);
-
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, [isDemo, fetchData, fetchDemoData]);
-
-  /* ── 7. Stored Dataset Actions ────────────────────────────── */
-
-  const loadStoredDataset = useCallback(async (id: string) => {
-    try {
-      const dataset = await getDataset(id);
-      if (!dataset) {
-        setError('Could not find the requested dataset in IndexedDB.');
-        return;
-      }
-      if (!dataset.rows || dataset.rows.length === 0) {
-        setError(`Dataset "${dataset.datasetName}" could not be loaded (no rows in IndexedDB).`);
-        return;
-      }
-      setActiveDataset(dataset);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load dataset from IndexedDB.');
-    }
-  }, []);
-
-  const returnToLiveSession = useCallback(() => {
-    setActiveDataset(null);
-  }, []);
+  /* ── Dataset actions ──────────────────────────────────── */
 
   const deleteStoredDataset = useCallback(
     async (id: string) => {
       try {
-        await dbDeleteDataset(id);
-        try {
-          await deleteDs(id);
-        } catch {
-          // Legacy plantsense DB may not have this id — ignore
-        }
-        const updated = await refreshStoredDatasets();
-        setStoredDatasets(updated);
-
-        if (activeDataset?.id === id) {
-          setActiveDataset(null);
-        }
+        await store.deleteDataset(id);
+        await refreshStoredDatasets();
+        if (activeDataset?.id === id) returnToLiveSession();
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to delete dataset from IndexedDB.');
+        setError(err instanceof Error ? err.message : 'Delete failed.');
       }
     },
-    [activeDataset, refreshStoredDatasets],
+    [activeDataset, refreshStoredDatasets, returnToLiveSession],
   );
 
-  const downloadStoredDataset = useCallback((id: string) => {
-    void (async () => {
-      try {
-        const dataset = await getDataset(id);
-        if (dataset) {
-          exportDatasetAsCSV(dataset);
-        } else {
-          setError('Dataset not found in IndexedDB.');
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to download dataset.');
-      }
-    })();
+  const downloadStoredDataset = useCallback(async (id: string) => {
+    const meta = await store.getDatasetMeta(id);
+    const rows = sortReadings(await store.loadReadingsByDataset(id));
+    if (rows.length > 0) exportReadingsAsCsv(rows, meta?.name ?? id);
   }, []);
 
-  /* ── 8. General Actions ───────────────────────────────────── */
-
-  const toggleDemo = useCallback(() => setIsDemo((prev) => !prev), []);
-
-  const refresh = useCallback(() => {
-    if (isDemo) {
-      fetchDemoData();
-    } else {
-      void fetchData();
-    }
-  }, [isDemo, fetchData, fetchDemoData]);
+  const pushDatasetToMl = useCallback(async (id: string) => {
+    const meta = await store.getDatasetMeta(id);
+    const rows = sortReadings(await store.loadReadingsByDataset(id));
+    if (rows.length === 0) return;
+    setSessionMessage(`Sending "${meta?.name ?? id}" (${rows.length.toLocaleString()} rows) to the ML server…`);
+    const res = await ingestRowsToMl(meta?.name ?? id, rows, true);
+    setSessionMessage(
+      res.ok
+        ? `"${meta?.name ?? id}" added to the healthy baseline — Isolation Forest is retraining.`
+        : `ML server unreachable (${res.message ?? 'offline'}). Start uvicorn on port 8000 and try again.`,
+    );
+  }, []);
 
   const importCsv = useCallback(
     async (file: File, options: ImportOptions) => {
@@ -346,13 +251,8 @@ export function useSensorData() {
       try {
         const result = await importCsvFile(file, options, setImportProgress);
         if (result.success) {
-          const updated = await refreshStoredDatasets();
-          setStoredDatasets(updated);
-
-          const imported = await getDataset(result.datasetId);
-          if (imported) {
-            setActiveDataset(imported);
-          }
+          await refreshStoredDatasets();
+          await loadStoredDataset(result.datasetId);
         }
         return result;
       } catch (err) {
@@ -361,30 +261,36 @@ export function useSensorData() {
         return { success: false, datasetId: '', message };
       }
     },
-    [refreshStoredDatasets],
+    [refreshStoredDatasets, loadStoredDataset],
   );
 
-  const clearImportProgress = useCallback(() => setImportProgress(null), []);
+  /* ── Derived ──────────────────────────────────────────── */
 
-  const history = useMemo(() => {
-    if (activeDataset) {
-      return datasetRowsToReadings(activeDataset);
-    }
-    return liveRecords;
-  }, [activeDataset, liveRecords]);
+  const history = activeDataset ? activeReadings : liveRecords;
+
+  const latestReading = useMemo(() => {
+    if (activeDataset) return activeReadings[activeReadings.length - 1] ?? null;
+    return liveLatest;
+  }, [activeDataset, activeReadings, liveLatest]);
 
   const exportCombinedCsv = useCallback(() => {
-    if (activeDataset) {
-      exportDatasetAsCSV(activeDataset);
-      return;
-    }
-    if (liveRecords.length > 0) {
-      const dataset = normalizeToStoredDataset('Live Session Export', liveRecords);
-      exportDatasetAsCSV(dataset);
-      return;
-    }
-    exportCsv(history);
-  }, [activeDataset, liveRecords, history]);
+    if (history.length === 0) return;
+    exportReadingsAsCsv(history, activeDataset?.name ?? 'plantsense_live');
+  }, [history, activeDataset]);
+
+  const injectDemoSpike = useCallback(() => {
+    const now = Date.now();
+    const base = generateDemoReading(now, liveRecordsRef.current.length * 15_000);
+    // Inject realistic multi-sensor VOC + Soil conductivity surge
+    base.r0_320c = 148_000; // sharp VOC resistance drop from ~430 kOhm
+    base.r1_100c = 16_500_000; // sharp drop from ~55 MOhm
+    base.mq2Gas = 265; // gas surge
+    base.soilMoisture = Math.min(98, (base.soilMoisture ?? 60) + 26);
+    setLiveLatest(base);
+    setLiveRecords((prev) => [...prev, base].slice(-600));
+    lastLiveActivityRef.current = now;
+    setLastUpdated(new Date());
+  }, []);
 
   return {
     latestReading,
@@ -393,24 +299,25 @@ export function useSensorData() {
     activeDataset,
     storedDatasets,
     isDemo,
-    toggleDemo,
-    refresh,
+    toggleDemo: useCallback(() => setIsDemo((p) => !p), []),
+    injectDemoSpike,
+    refresh: useCallback(() => void fetchData(), [fetchData]),
     lastUpdated,
     error,
     sessionMessage,
     setSessionMessage,
     isLoading,
     connectionState,
-    datasets,
+    thingSpeakStatus,
     importCsv,
     importProgress,
-    clearImportProgress,
-    deleteCsvDataset: deleteStoredDataset,
+    clearImportProgress: useCallback(() => setImportProgress(null), []),
     exportCombinedCsv,
     loadStoredDataset,
     returnToLiveSession,
     deleteStoredDataset,
     downloadStoredDataset,
+    pushDatasetToMl,
     finalizeLiveSession,
     refreshStoredDatasets,
   };

@@ -1,6 +1,11 @@
-import type { SensorKey, SensorReading } from '../types';
+import {
+  SENSOR_CONFIG_MAP,
+  type SensorKey,
+  type SensorReading,
+  type TimeRangeKey,
+} from '../types';
 
-export type TimeRangeKey = '1H' | '3H' | '6H' | '12H' | '24H' | '3D' | 'ALL';
+export type { TimeRangeKey };
 
 export interface TimeRangeConfig {
   key: TimeRangeKey;
@@ -21,60 +26,42 @@ export const TIME_RANGE_CONFIGS: Record<TimeRangeKey, TimeRangeConfig> = {
 
 export const TIME_RANGE_LIST: TimeRangeConfig[] = Object.values(TIME_RANGE_CONFIGS);
 
-const PERCENTAGE_SENSORS: readonly SensorKey[] = ['humidity', 'soilMoisture'];
-const NON_NEGATIVE_SENSORS: readonly SensorKey[] = [
-  'ambientLight',
-  'co2',
-  'tvoc',
-  'soilMoisture',
-  'soilRaw',
-  'mq2Gas',
-  'mq2Voltage',
-];
-
-/**
- * Format a bound with appropriate precision for the sensor type.
- */
 function roundBound(val: number, sensorKey: SensorKey, direction: 'floor' | 'ceil'): number {
-  if (sensorKey === 'mq2Voltage') {
+  const cfg = SENSOR_CONFIG_MAP[sensorKey];
+  if (cfg.format === 'flag') {
+    return direction === 'floor' ? 0 : 1;
+  }
+  if (cfg.decimals >= 3) {
     const mult = 1000;
-    const rounded = direction === 'floor' ? Math.floor(val * mult) : Math.ceil(val * mult);
-    return Number((rounded / mult).toFixed(3));
+    const r = direction === 'floor' ? Math.floor(val * mult) : Math.ceil(val * mult);
+    return Number((r / mult).toFixed(3));
   }
-  if (sensorKey === 'temperature' || sensorKey === 'ds18b20Temperature' || sensorKey === 'humidity') {
-    const mult = 10;
-    const rounded = direction === 'floor' ? Math.floor(val * mult) : Math.ceil(val * mult);
-    return Number((rounded / mult).toFixed(1));
-  }
-  if (sensorKey === 'soilMoisture') {
-    const mult = 10;
-    const rounded = direction === 'floor' ? Math.floor(val * mult) : Math.ceil(val * mult);
-    return Number((rounded / mult).toFixed(1));
-  }
-  if (Math.abs(val) >= 100) {
+  if (Math.abs(val) >= 1000) {
     return direction === 'floor' ? Math.floor(val) : Math.ceil(val);
   }
-  const mult = 10;
-  const rounded = direction === 'floor' ? Math.floor(val * mult) : Math.ceil(val * mult);
-  return Number((rounded / mult).toFixed(1));
+  if (Math.abs(val) >= 100 && cfg.decimals === 0) {
+    return direction === 'floor' ? Math.floor(val) : Math.ceil(val);
+  }
+  const mult = cfg.decimals === 2 ? 100 : 10;
+  const r = direction === 'floor' ? Math.floor(val * mult) : Math.ceil(val * mult);
+  return Number((r / mult).toFixed(cfg.decimals === 2 ? 2 : 1));
 }
 
 /**
- * Dynamically calculate the Y-axis domain for an individual sensor based on observed values.
- *
- * 1. Finds min and max from observed dataset.
- * 2. Adds 5–10% (specifically 8%) visual padding above and below.
- * 3. Handles constant-value datasets without collapsing axis to zero height.
- * 4. Preserves decimal precision for small values (e.g. MQ-2 voltage).
- * 5. Clamps percentage sensors (0%–100%) to avoid displaying impossible ranges.
- * 6. Keeps genuine zero or near-zero readings accommodated.
+ * Dynamically calculate the Y-axis domain for one sensor or a shared scaleGroup.
  */
 export function calculateSensorDomain(
   sensorKey: SensorKey,
   values: number[],
 ): [number, number] {
+  const cfg = SENSOR_CONFIG_MAP[sensorKey];
+
+  if (cfg.format === 'flag') {
+    return [-0.1, 1.1];
+  }
+
   if (values.length === 0) {
-    if (PERCENTAGE_SENSORS.includes(sensorKey)) return [0, 100];
+    if (cfg.isPercentage) return [0, 100];
     if (sensorKey === 'mq2Voltage') return [0, 1];
     return [0, 100];
   }
@@ -87,17 +74,15 @@ export function calculateSensorDomain(
     if (v > max) max = v;
   }
 
-  const isPercentage = PERCENTAGE_SENSORS.includes(sensorKey);
-  const isNonNegative = NON_NEGATIVE_SENSORS.includes(sensorKey);
+  const isPercentage = Boolean(cfg.isPercentage);
+  const isNonNegative = Boolean(cfg.isNonNegative || cfg.isPercentage);
 
   let yMin: number;
   let yMax: number;
   const range = max - min;
 
-  // Case 1: Constant values (or range is practically 0)
   if (range <= 1e-9) {
     if (Math.abs(min) < 1e-6) {
-      // Constant 0
       if (sensorKey === 'mq2Voltage') {
         yMin = 0;
         yMax = 0.1;
@@ -108,27 +93,17 @@ export function calculateSensorDomain(
         yMin = isNonNegative ? 0 : -1;
         yMax = 1;
       }
-    } else if (sensorKey === 'mq2Voltage') {
-      const pad = Math.max(Math.abs(min) * 0.08, 0.02);
-      yMin = min - pad;
-      yMax = max + pad;
-    } else if (Math.abs(min) >= 100) {
-      const pad = Math.max(Math.abs(min) * 0.08, 5);
-      yMin = min - pad;
-      yMax = max + pad;
     } else {
-      const pad = Math.max(Math.abs(min) * 0.08, 0.5);
+      const pad = Math.max(Math.abs(min) * 0.08, cfg.decimals >= 3 ? 0.02 : 0.5);
       yMin = min - pad;
       yMax = max + pad;
     }
   } else {
-    // Case 2: Normal range with 8% visual padding
     const padding = range * 0.08;
     yMin = min - padding;
     yMax = max + padding;
   }
 
-  // Physical constraints
   if (isPercentage) {
     if (min >= 0) yMin = Math.max(0, yMin);
     if (max <= 100) yMax = Math.min(100, yMax);
@@ -140,18 +115,87 @@ export function calculateSensorDomain(
     if (yMin < 0) yMin = 0;
   }
 
-  // Apply rounded bounds
   const cleanYMin = roundBound(yMin, sensorKey, 'floor');
   let cleanYMax = roundBound(yMax, sensorKey, 'ceil');
 
   if (cleanYMax <= cleanYMin) {
-    cleanYMax = cleanYMin + (sensorKey === 'mq2Voltage' ? 0.01 : 1);
+    cleanYMax = cleanYMin + (cfg.decimals >= 3 ? 0.01 : 1);
   }
 
   return [cleanYMin, cleanYMax];
 }
 
-/** Format elapsed time into human-friendly string */
+/** Compact Y-axis tick formatter supporting MΩ / kΩ for BME688 gas channels. */
+export function formatYAxisTick(sensorKey: SensorKey, v: number): string {
+  if (v == null || !Number.isFinite(v)) return '';
+  const cfg = SENSOR_CONFIG_MAP[sensorKey];
+  if (cfg.format === 'flag') {
+    if (v === 0 || v === 1) return String(v);
+    return '';
+  }
+  if (cfg.format === 'resistance') {
+    const abs = Math.abs(v);
+    if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+    if (abs >= 1_000) return `${(v / 1_000).toFixed(0)}k`;
+    return String(Math.round(v));
+  }
+  if (cfg.decimals >= 3) return v.toFixed(3);
+  if (Math.abs(v) < 10) return v.toFixed(1);
+  if (Math.abs(v) >= 1000) return Math.round(v).toLocaleString();
+  return Number(v.toFixed(1)).toString();
+}
+
+/**
+ * Min-max envelope-preserving downsampling across all active sensors.
+ * Guarantees sharp transient peaks/dips are preserved on 20,000+ row datasets.
+ */
+export function downsampleReadingsMinMax(
+  readings: SensorReading[],
+  sensorKeys: SensorKey[],
+  maxPoints = 1200,
+): SensorReading[] {
+  const n = readings.length;
+  if (n <= maxPoints) return readings;
+
+  // Each bucket contributes roughly 2–3 indices, so size buckets accordingly
+  const bucketCount = Math.max(2, Math.floor(maxPoints / Math.max(2, Math.min(4, sensorKeys.length + 1))));
+  const bucketSize = n / bucketCount;
+  const selectedIndices = new Set<number>([0, n - 1]);
+
+  for (let b = 0; b < bucketCount; b++) {
+    const start = Math.floor(b * bucketSize);
+    const end = Math.min(n, Math.floor((b + 1) * bucketSize));
+    if (start >= end) continue;
+
+    selectedIndices.add(start);
+
+    for (const key of sensorKeys) {
+      let minIdx = -1;
+      let maxIdx = -1;
+      let minVal = Infinity;
+      let maxVal = -Infinity;
+
+      for (let i = start; i < end; i++) {
+        const val = readings[i][key];
+        if (val !== null && val !== undefined && Number.isFinite(val)) {
+          if (val < minVal) {
+            minVal = val;
+            minIdx = i;
+          }
+          if (val > maxVal) {
+            maxVal = val;
+            maxIdx = i;
+          }
+        }
+      }
+      if (minIdx !== -1) selectedIndices.add(minIdx);
+      if (maxIdx !== -1) selectedIndices.add(maxIdx);
+    }
+  }
+
+  return [...selectedIndices].sort((a, b) => a - b).map((idx) => readings[idx]);
+}
+
 export function formatElapsed(ms: number | null | undefined): string {
   if (ms == null) return '';
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
@@ -164,17 +208,15 @@ export function formatElapsed(ms: number | null | undefined): string {
   return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
 }
 
-/** Formats a single reading's point in time for the "From: ... To: ..." display */
 export function formatReadingTimePoint(r: SensorReading): string {
   const d = new Date(r.timestamp);
   const isRealDate = !Number.isNaN(d.getTime()) && d.getFullYear() > 2000;
   if (isRealDate) {
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
-  return formatElapsed(r.timeMs);
+  return formatElapsed(r.monotonicMs ?? r.timeMs);
 }
 
-/** Formats X-axis label adapting to whether the data uses real timestamps or elapsed time */
 export function formatAxisTime(r: SensorReading, timeRange: TimeRangeKey): string {
   const d = new Date(r.timestamp);
   const isRealDate = !Number.isNaN(d.getTime()) && d.getFullYear() > 2000;
@@ -183,17 +225,13 @@ export function formatAxisTime(r: SensorReading, timeRange: TimeRangeKey): strin
     if (timeRange === '1H') {
       return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     }
-    if (timeRange === '3H' || timeRange === '6H' || timeRange === '12H') {
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    }
-    if (timeRange === '24H') {
+    if (timeRange === '3H' || timeRange === '6H' || timeRange === '12H' || timeRange === '24H') {
       return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
     return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
   }
 
-  // Elapsed time (Time_ms)
-  const ms = r.timeMs ?? 0;
+  const ms = r.monotonicMs ?? r.timeMs ?? 0;
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
   const days = Math.floor(totalSeconds / 86400);
   const hours = Math.floor((totalSeconds % 86400) / 3600);
@@ -201,16 +239,16 @@ export function formatAxisTime(r: SensorReading, timeRange: TimeRangeKey): strin
   const seconds = totalSeconds % 60;
 
   if (timeRange === '1H') {
-    if (days) return `${days}d ${hours % 24}h ${minutes}m ${seconds}s`;
+    if (days) return `${days}d ${hours}h ${minutes}m`;
     if (hours) return `${hours}h ${minutes}m ${seconds}s`;
     return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
   }
   if (timeRange === '3H' || timeRange === '6H' || timeRange === '12H') {
-    if (days) return `${days}d ${hours % 24}h ${minutes}m`;
+    if (days) return `${days}d ${hours}h ${minutes}m`;
     if (hours) return `${hours}h ${minutes}m`;
     return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
   }
-  if (days) return `${days}d ${hours % 24}h`;
+  if (days) return `${days}d ${hours}h`;
   if (hours) return `${hours}h ${minutes}m`;
   return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
 }

@@ -1,7 +1,11 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { SENSOR_CONFIGS } from '../types';
-import type { SensorReading } from '../types';
+import {
+  SENSOR_CONFIGS,
+  formatSensorValue,
+  getPresentSensorKeys,
+  type SensorReading,
+} from '../types';
 
 const PAGE_SIZE = 100;
 
@@ -15,33 +19,37 @@ function formatElapsed(ms: number | null | undefined): string {
   return `${days ? `${days}d ` : ''}${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
-function formatValue(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return '—';
-  return value.toLocaleString(undefined, { maximumFractionDigits: 2 });
-}
-
 function sourceLabel(source?: string): string {
-  if (source === 'thingsboard') return 'ThingsBoard';
-  if (source === 'bundled') return 'Bundled';
+  if (source === 'thingspeak') return 'ThingSpeak';
+  if (source === 'demo') return 'Demo';
+  if (source === 'bundled') return 'Baseline';
   if (source === 'csv') return 'CSV';
-  return '—';
+  return 'Local';
 }
 
 function sourceBadgeClasses(source?: string): string {
-  if (source === 'thingsboard') return 'bg-green-50 text-green-600 border-green-200/50';
-  if (source === 'bundled') return 'bg-powder-50 text-powder-400 border-powder-200/50';
-  return 'bg-sage-50 text-sage-600 border-sage-200/50';
+  if (source === 'thingspeak') return 'bg-green-50 text-green-700 border-green-200/60';
+  if (source === 'demo') return 'bg-amber-50 text-amber-700 border-amber-200/60';
+  if (source === 'bundled') return 'bg-powder-50 text-powder-400 border-powder-200/60';
+  return 'bg-sage-50 text-sage-700 border-sage-200/60';
 }
 
-interface ReadingsTableProps { history: SensorReading[]; }
+interface ReadingsTableProps {
+  history: SensorReading[];
+}
 
 export function ReadingsTable({ history }: ReadingsTableProps) {
   const [page, setPage] = useState(0);
 
-  // Reverse so newest is first, then paginate
-  const reversed = [...history].reverse();
+  // Only show columns that have data in the active dataset (keeps table clean across hardware revisions)
+  const activeColumns = useMemo(() => {
+    const present = getPresentSensorKeys(history);
+    if (present.size === 0) return SENSOR_CONFIGS.slice(0, 12);
+    return SENSOR_CONFIGS.filter((c) => present.has(c.key));
+  }, [history]);
+
+  const reversed = useMemo(() => [...history].reverse(), [history]);
   const totalPages = Math.max(1, Math.ceil(reversed.length / PAGE_SIZE));
-  // Reset page if it goes out of bounds (e.g. after data changes)
   const safePage = Math.min(page, totalPages - 1);
   const visible = reversed.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
 
@@ -53,10 +61,11 @@ export function ReadingsTable({ history }: ReadingsTableProps) {
         <div>
           <h2 className="font-display text-xl font-semibold text-gray-800">Readings Table</h2>
           <p className="text-xs text-gray-400 font-light">
-            Page {safePage + 1} of {totalPages} · {history.length.toLocaleString()} total records
+            Page {safePage + 1} of {totalPages} · {history.length.toLocaleString()} total records ·{' '}
+            {activeColumns.length} active sensor columns
           </p>
         </div>
-        {/* Pagination controls */}
+
         <div className="flex items-center gap-2">
           <button
             onClick={() => goToPage(safePage - 1)}
@@ -65,7 +74,9 @@ export function ReadingsTable({ history }: ReadingsTableProps) {
           >
             <ChevronLeft className="w-3.5 h-3.5" /> Prev
           </button>
-          <span className="text-xs text-gray-400 tabular-nums px-1">{safePage + 1} / {totalPages}</span>
+          <span className="text-xs text-gray-400 tabular-nums px-1">
+            {safePage + 1} / {totalPages}
+          </span>
           <button
             onClick={() => goToPage(safePage + 1)}
             disabled={safePage >= totalPages - 1}
@@ -75,24 +86,73 @@ export function ReadingsTable({ history }: ReadingsTableProps) {
           </button>
         </div>
       </div>
+
       <div className="overflow-x-auto">
-        <table className="w-full text-sm min-w-[1400px]">
-          <thead><tr className="bg-sage-50/50 border-y border-sage-100/60">
-            <th className="text-left px-4 py-3 text-[11px] font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Elapsed</th>
-            <th className="text-left px-4 py-3 text-[11px] font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Source</th>
-            {SENSOR_CONFIGS.map((c) => <th key={c.key} className="text-right px-4 py-3 text-[11px] font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">{c.displayName}</th>)}
-          </tr></thead>
-          <tbody>{visible.map((reading, i) => (
-            <tr key={`${reading.timeMs}-${reading.source}-${i}`} className={`border-b border-gray-50 transition-colors hover:bg-sage-50/20 ${i % 2 === 0 ? 'bg-white' : 'bg-cream-50/40'}`}>
-              <td className="px-4 py-2.5 text-xs text-gray-500 whitespace-nowrap font-medium">{formatElapsed(reading.timeMs)}</td>
-              <td className="px-4 py-2.5 whitespace-nowrap">
-                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider border ${sourceBadgeClasses(reading.source)}`}>
-                  {sourceLabel(reading.source)}
-                </span>
-              </td>
-              {SENSOR_CONFIGS.map((c) => { const val = reading[c.key]; return <td key={c.key} className="text-right px-4 py-2.5 text-xs whitespace-nowrap"><span className="font-medium text-gray-700">{formatValue(val)}</span>{val != null && <span className="text-gray-400 font-normal ml-1 text-[10px]">{c.unit}</span>}</td>; })}
+        <table className="w-full text-sm min-w-[1100px]">
+          <thead>
+            <tr className="bg-sage-50/50 border-y border-sage-100/60">
+              <th className="text-left px-4 py-3 text-[11px] font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">
+                Elapsed
+              </th>
+              <th className="text-left px-4 py-3 text-[11px] font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">
+                Source
+              </th>
+              {activeColumns.map((c) => (
+                <th
+                  key={c.key}
+                  className="text-right px-3.5 py-3 text-[11px] font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap"
+                >
+                  {c.shortName}
+                </th>
+              ))}
             </tr>
-          ))}</tbody>
+          </thead>
+          <tbody>
+            {visible.map((reading, i) => (
+              <tr
+                key={`${reading.monotonicMs ?? reading.timeMs}-${reading.source}-${i}`}
+                className={`border-b border-gray-50 transition-colors hover:bg-sage-50/20 ${
+                  i % 2 === 0 ? 'bg-white' : 'bg-cream-50/40'
+                }`}
+              >
+                <td className="px-4 py-2.5 text-xs text-gray-500 whitespace-nowrap font-medium tabular-nums">
+                  {formatElapsed(reading.monotonicMs ?? reading.timeMs)}
+                </td>
+                <td className="px-4 py-2.5 whitespace-nowrap">
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider border ${sourceBadgeClasses(
+                      reading.source,
+                    )}`}
+                  >
+                    {sourceLabel(reading.source)}
+                  </span>
+                </td>
+                {activeColumns.map((c) => {
+                  const val = reading[c.key];
+                  const formatted = formatSensorValue(c.key, val, { compact: true });
+                  return (
+                    <td
+                      key={c.key}
+                      className="text-right px-3.5 py-2.5 text-xs whitespace-nowrap tabular-nums"
+                    >
+                      {val == null ? (
+                        <span className="text-gray-300">—</span>
+                      ) : (
+                        <>
+                          <span className="font-medium text-gray-700">{formatted.text}</span>
+                          {formatted.unit && (
+                            <span className="text-gray-400 font-normal ml-1 text-[10px]">
+                              {formatted.unit}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
         </table>
       </div>
     </section>
