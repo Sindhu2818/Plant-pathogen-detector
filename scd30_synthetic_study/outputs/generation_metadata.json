@@ -1,0 +1,218 @@
+{
+  "generated_at_utc": "2026-12-02T11:11:12.494072+00:00",
+  "random_seed": 20261202,
+  "csv_column_schema": {
+    "integrated_csv_columns": [
+      "Elapsed_s",
+      "Temp_C",
+      "Hum_pct",
+      "Pressure_hPa",
+      "R0_320C",
+      "R1_100C",
+      "R2_100C",
+      "R3_100C",
+      "R4_200C",
+      "R5_200C",
+      "R6_200C",
+      "R7_320C",
+      "R8_320C",
+      "R9_320C",
+      "MQ2_Raw_ADC",
+      "MQ2_Volt_V",
+      "MQ2_Warm",
+      "DS18B20_C",
+      "BH1750_Lux",
+      "Soil_Raw_ADC",
+      "Soil_pct",
+      "SCD30_CO2_ppm",
+      "SCD30_Temp_C",
+      "SCD30_Hum_pct"
+    ],
+    "integrated_column_count": 24,
+    "synthetic_scd30_only_columns": [
+      "Elapsed_s",
+      "SCD30_CO2_ppm",
+      "SCD30_Temp_C",
+      "SCD30_Hum_pct"
+    ],
+    "note": "Provenance and session-origin bookkeeping are stored strictly in generation_metadata.json so CSV files contain only clean numeric sensor columns."
+  },
+  "generation_method": "Psychrometric Vapour-Pressure & Thermal-Lag Conditioned Ornstein-Uhlenbeck Model (SCD30 Temp & RH) + Lux/Temperature/Soil-Coupled Semi-Enclosed Latent Air-Mass ODE with Student-t AR(1) NDIR Optical Readout Layer (SCD30 CO2), plus Full-Corpus Multi-Session Sequential Traversal (100% of sessions 001, 003, 004, 005, 006, 007 for 14d Healthy; 100% of session 009 with Two-Phase NaCl Stomatal Closure for 8d Unhealthy).",
+  "reference_datasets_used": [
+    {
+      "file": "sensor_data_nodeB.csv",
+      "rows": 46809,
+      "valid_scd30_rows": 43784,
+      "role": "Primary semi-enclosed room + plant CO2, Temp, RH distribution, diurnal amplitude, and 5s/10s step autocorrelation anchor."
+    },
+    {
+      "file": "sensor_data_nodeA.csv",
+      "rows": 37919,
+      "valid_scd30_rows": 37781,
+      "role": "Secondary Temp, RH, and unshifted scd30_co2_raw_ppm reference (excluding Node A's over-subtracted <350 ppm linear offset and >100 ppm/min human-breath transients)."
+    }
+  ],
+  "original_datasets_used": [
+    {
+      "session_file": "session_001.csv",
+      "plant_condition": "healthy_tomato",
+      "original_timestamps": 11,
+      "generated_scd30_observations": 11,
+      "missing_ds18b20_measurements": 11,
+      "bme688_glitched_rows_scrubbed_in_conditioning": 0,
+      "unaligned_timestamps": 0,
+      "successfully_generated": 11,
+      "note": "Exact 1-to-1 timestamp alignment verified."
+    },
+    {
+      "session_file": "session_002.csv",
+      "plant_condition": "healthy_tomato",
+      "original_timestamps": 0,
+      "generated_scd30_observations": 0,
+      "missing_ds18b20_measurements": 0,
+      "bme688_glitched_rows_scrubbed_in_conditioning": 0,
+      "unaligned_timestamps": 0,
+      "successfully_generated": 0,
+      "note": "Skipped empty header-only file (0 original timestamps)."
+    },
+    {
+      "session_file": "session_003.csv",
+      "plant_condition": "healthy_tomato",
+      "original_timestamps": 3,
+      "generated_scd30_observations": 3,
+      "missing_ds18b20_measurements": 0,
+      "bme688_glitched_rows_scrubbed_in_conditioning": 0,
+      "unaligned_timestamps": 0,
+      "successfully_generated": 3,
+      "note": "Exact 1-to-1 timestamp alignment verified."
+    },
+    {
+      "session_file": "session_004.csv",
+      "plant_condition": "healthy_tomato",
+      "original_timestamps": 3672,
+      "generated_scd30_observations": 3672,
+      "missing_ds18b20_measurements": 0,
+      "bme688_glitched_rows_scrubbed_in_conditioning": 0,
+      "unaligned_timestamps": 0,
+      "successfully_generated": 3672,
+      "note": "Exact 1-to-1 timestamp alignment verified."
+    },
+    {
+      "session_file": "session_005.csv",
+      "plant_condition": "healthy_tomato",
+      "original_timestamps": 5148,
+      "generated_scd30_observations": 5148,
+      "missing_ds18b20_measurements": 0,
+      "bme688_glitched_rows_scrubbed_in_conditioning": 3,
+      "unaligned_timestamps": 0,
+      "successfully_generated": 5148,
+      "note": "Exact 1-to-1 timestamp alignment verified."
+    },
+    {
+      "session_file": "session_006.csv",
+      "plant_condition": "healthy_tomato",
+      "original_timestamps": 17764,
+      "generated_scd30_observations": 17764,
+      "missing_ds18b20_measurements": 0,
+      "bme688_glitched_rows_scrubbed_in_conditioning": 0,
+      "unaligned_timestamps": 0,
+      "successfully_generated": 17764,
+      "note": "Exact 1-to-1 timestamp alignment verified."
+    },
+    {
+      "session_file": "session_007.csv",
+      "plant_condition": "healthy_tomato",
+      "original_timestamps": 94,
+      "generated_scd30_observations": 94,
+      "missing_ds18b20_measurements": 0,
+      "bme688_glitched_rows_scrubbed_in_conditioning": 91,
+      "unaligned_timestamps": 0,
+      "successfully_generated": 94,
+      "note": "Exact 1-to-1 timestamp alignment verified."
+    },
+    {
+      "session_file": "session_009.csv",
+      "plant_condition": "unhealthy_excess_salt_tomato",
+      "original_timestamps": 9164,
+      "generated_scd30_observations": 9164,
+      "missing_ds18b20_measurements": 0,
+      "bme688_glitched_rows_scrubbed_in_conditioning": 15,
+      "unaligned_timestamps": 0,
+      "successfully_generated": 9164,
+      "note": "Exact 1-to-1 timestamp alignment verified."
+    }
+  ],
+  "extended_datasets_summary": {
+    "healthy_tomato_14d": {
+      "file": "outputs/extended_datasets/healthy_tomato_14d_integrated.csv",
+      "clean_copy": "outputs/extended_datasets/healthy_tomato_14d.csv",
+      "total_rows": 111743,
+      "experimental_anchor_rows": 26692,
+      "extended_full_corpus_rows": 85051,
+      "full_corpus_passes_completed": 4.186,
+      "duration_days": 14.0,
+      "sessions_included_and_row_usage": {
+        "session_001.csv": {
+          "anchor_rows_included": 11,
+          "total_rows_across_passes": 55
+        },
+        "session_003.csv": {
+          "anchor_rows_included": 3,
+          "total_rows_across_passes": 15
+        },
+        "session_004.csv": {
+          "anchor_rows_included": 3672,
+          "total_rows_across_passes": 18360
+        },
+        "session_005.csv": {
+          "anchor_rows_included": 5148,
+          "total_rows_across_passes": 21881
+        },
+        "session_006.csv": {
+          "anchor_rows_included": 17764,
+          "total_rows_across_passes": 71056
+        },
+        "session_007.csv": {
+          "anchor_rows_included": 94,
+          "total_rows_across_passes": 376
+        }
+      },
+      "experimental_anchor_row_range": [
+        0,
+        26691
+      ]
+    },
+    "unhealthy_salted_tomato_8d": {
+      "file": "outputs/extended_datasets/unhealthy_salted_tomato_8d_integrated.csv",
+      "clean_copy": "outputs/extended_datasets/unhealthy_salted_tomato_8d.csv",
+      "total_rows": 64954,
+      "duration_days": 8.0,
+      "staged_timeline": {
+        "day_0_to_1": "Healthy pre-salt baseline (24h)",
+        "day_1_event": "Excess NaCl salt-water added at Day 1.0 (Soil_pct surge ~21% -> ~68%)",
+        "day_1_to_3": "Latent osmotic buffering phase (wet saline soil, near-normal VOCs & CO2)",
+        "day_3_to_5": "Visible excess-salt stress onset (10-30x MOX VOC drop, stomatal CO2 drawdown attenuation, leaf warming)",
+        "day_5_to_8": "Severe deterioration (ionic toxicity, collapsed photosynthesis, intense VOC emission, suppressed transpiration)"
+      },
+      "source_sessions_used": [
+        "session_001..007 (healthy baseline)",
+        "session_009.csv (excess-salt stress signature)"
+      ]
+    }
+  },
+  "timestamp_alignment_method": "Exact 1-to-1 evaluation at original Elapsed_s timestamps for per-session files; continuous monotonic Elapsed_s preserving native inter-sample intervals across all sessions (001, 003, 004, 005, 006, 007) for 14-day Healthy and (009) for 8-day Salted.",
+  "assumptions_and_research_integrity": [
+    "All SCD30 observations (SCD30_CO2_ppm, SCD30_Temp_C, SCD30_Hum_pct) are synthetic; experimental anchor row ranges are documented in extended_datasets_summary.",
+    "In unhealthy_salted_tomato_8d, progressive reduction in daytime CO2 drawdown (stomatal closure under excess NaCl) is a mechanistically modeled physiological prior, NOT independent experimental proof of salinity stress.",
+    "Extended synthetic rows beyond experimental_anchor_row_range must never be placed into real-world experimental test/validation splits."
+  ],
+  "software_versions": {
+    "python": "3.11.9",
+    "platform": "Windows-10-10.0.26300-SP0",
+    "numpy": "2.4.6",
+    "pandas": "3.1.0",
+    "scipy": "1.17.1",
+    "matplotlib": "3.11.1",
+    "seaborn": "0.13.2"
+  }
+}

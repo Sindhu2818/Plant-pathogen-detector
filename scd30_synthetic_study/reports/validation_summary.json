@@ -1,0 +1,91 @@
+{
+  "acf_comparison": {
+    "Ref_Node_B": {
+      "lag_10s": 0.9983,
+      "lag_60s": 0.9933,
+      "lag_600s": 0.9515,
+      "lag_3600s": 0.779,
+      "lag_21600s": -0.0118,
+      "lag_43200s": 0.3127,
+      "lag_86400s": 0.2676
+    },
+    "Extended_Healthy_14d": {
+      "lag_10s": 0.9991,
+      "lag_60s": 0.9985,
+      "lag_600s": 0.9955,
+      "lag_3600s": 0.939,
+      "lag_21600s": 0.0002,
+      "lag_43200s": -0.7253,
+      "lag_86400s": 0.8204
+    },
+    "Extended_Salted_8d": {
+      "lag_10s": 0.999,
+      "lag_60s": 0.9984,
+      "lag_600s": 0.9962,
+      "lag_3600s": 0.9533,
+      "lag_21600s": 0.0653,
+      "lag_43200s": -0.8358,
+      "lag_86400s": 0.9596
+    }
+  },
+  "physical_plausibility_checks": {
+    "zero_missing_in_generated_scd30": true,
+    "all_co2_above_390_ppm": true,
+    "all_co2_below_1700_ppm": true,
+    "all_temp_in_18_to_38C": true,
+    "all_rh_in_0_to_100pct": true,
+    "zero_flatline_windows_30_steps": true,
+    "step_diff_std_healthy_14d": {
+      "dCO2_ppm": 8.297,
+      "dTemp_C": 0.0352,
+      "dRH_pct": 0.2649
+    },
+    "step_diff_std_salted_8d": {
+      "dCO2_ppm": 8.313,
+      "dTemp_C": 0.0237,
+      "dRH_pct": 0.1768
+    }
+  },
+  "original_file_bitwise_integrity": {
+    "per_session_exact_preservation": {
+      "session_001.csv": "verified_exact_11_rows",
+      "session_002.csv": "skipped_0_rows_intact",
+      "session_003.csv": "verified_exact_3_rows",
+      "session_004.csv": "verified_exact_3672_rows",
+      "session_005.csv": "verified_exact_5148_rows",
+      "session_006.csv": "verified_exact_17764_rows",
+      "session_007.csv": "verified_exact_94_rows",
+      "session_009.csv": "verified_exact_9164_rows"
+    },
+    "original_files_sha256_verified_unchanged": true,
+    "sha256_verification_details": {
+      "sensor_data_nodeA.csv": {
+        "sha256_prefix": "0f69b8620168056f",
+        "matches_phase1_baseline": true
+      },
+      "sensor_data_nodeB.csv": {
+        "sha256_prefix": "ced31eccaf5adb85",
+        "matches_phase1_baseline": true
+      },
+      "session_006.csv": {
+        "sha256_prefix": "59829ce9438e3f90",
+        "matches_phase1_baseline": true
+      },
+      "session_007.csv": {
+        "sha256_prefix": "ddd9a7bf31ce5e17",
+        "matches_phase1_baseline": true
+      },
+      "public/esp32_sensor_data.csv": {
+        "sha256_prefix": "6a701f6806ab9be4",
+        "matches_phase1_baseline": true
+      }
+    },
+    "tracked_originals_unmodified_in_git": true
+  },
+  "daily_co2_amplitude_endpoints": {
+    "healthy_day1_p95_p05": 427.06,
+    "healthy_day14_p95_p05": 534.63,
+    "salted_day1_p95_p05": 519.2,
+    "salted_day8_p95_p05": 275.89
+  }
+}

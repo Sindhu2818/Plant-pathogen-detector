@@ -18,6 +18,49 @@ export interface SpikeAffectedSensor {
   z_score: number;
 }
 
+export interface SpikeEnvironmentalContext {
+  temp_c: number | null;
+  humidity_pct: number | null;
+  vpd_kpa: number | null;
+  co2_ppm: number | null;
+  lux: number | null;
+  soil_pct: number | null;
+  summary: string;
+}
+
+export interface ConditionTimelinePhase {
+  id: string;
+  condition: string;
+  label: string;
+  severity: 'healthy' | 'info' | 'warning' | 'critical';
+  start_index: number;
+  end_index: number;
+  start_time_ms: number;
+  end_time_ms: number;
+  duration_s: number;
+  confidence: number;
+  summary: string;
+  metrics_snapshot: string;
+}
+
+export interface EnvironmentalFactorAssessment {
+  parameter: string;
+  status: 'normal' | 'warning' | 'critical';
+  value_range: string;
+  assessment: string;
+}
+
+export interface DatasetAssessment {
+  overall_status: 'healthy' | 'warning' | 'critical';
+  primary_diagnosis: string;
+  confidence: number;
+  onset_time_ms: number | null;
+  onset_condition: string | null;
+  condition_timeline: ConditionTimelinePhase[];
+  environmental_factors: EnvironmentalFactorAssessment[];
+  if_anomaly_pct: number;
+}
+
 export interface SpikeEvent {
   id: string;
   start_index: number;
@@ -35,6 +78,7 @@ export interface SpikeEvent {
   headline: string;
   reason: string;
   recommended_action?: string;
+  environmental_context?: SpikeEnvironmentalContext;
   affected_sensors: SpikeAffectedSensor[];
 }
 
@@ -44,6 +88,7 @@ export interface DatasetSpikeAnalysis {
   glitch_rows_masked?: number;
   condition_model_active?: boolean;
   condition_classes?: string[];
+  dataset_assessment?: DatasetAssessment;
   events: SpikeEvent[];
   sourceEngine?: 'ml-backend' | 'browser-fallback';
 }

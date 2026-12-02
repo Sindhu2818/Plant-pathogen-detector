@@ -1,0 +1,7 @@
+dataset,pearson_CO2_Temp,spearman_CO2_Temp,pearson_CO2_RH,spearman_CO2_RH,pearson_Temp_RH,spearman_Temp_RH,pearson_CO2_Lux,spearman_CO2_Lux,pearson_CO2_Soil
+Ref Node B,-0.3659,-0.3861,-0.0063,0.1307,0.6952,0.1709,-0.2084,-0.1355,-0.3187
+Ref Node A (raw CO2),-0.2541,-0.1815,-0.2076,-0.1099,0.8311,0.7002,-0.2722,-0.1442,-0.4339
+Aligned Healthy (001-007),-0.3406,-0.3527,0.2302,0.2314,-0.4419,-0.5402,-0.5677,-0.7687,-0.0039
+Aligned Unhealthy (009),0.0165,0.0588,-0.3728,-0.2804,-0.2165,-0.2795,-0.5323,-0.6401,0.4885
+Extended Healthy Tomato (14d),-0.3778,-0.3658,0.4253,0.4167,-0.6074,-0.6516,-0.7885,-0.8667,-0.0207
+Extended Salted Tomato (8d),-0.4319,-0.4509,0.1614,0.1838,-0.5961,-0.6238,-0.8217,-0.8305,0.2258

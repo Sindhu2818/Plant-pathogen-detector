@@ -108,6 +108,98 @@ MIN_ABS_DELTA: dict[str, float] = {
 }
 
 
+CONDITION_META: dict[str, dict[str, str]] = {
+    "healthy_normal": {
+        "label": "Healthy Normal Baseline",
+        "severity": "healthy",
+        "summary": "Balanced diurnal CO₂ drawdown, stable microclimate VPD, and nominal high BME688 MOX gas resistance.",
+    },
+    "salt_water_dosing": {
+        "label": "Excess Salt-Water Dosing (Latent Osmotic Phase)",
+        "severity": "warning",
+        "summary": "Elevated wet/saline root-zone soil moisture (~60–70%) before foliar VOC collapse becomes fully visible.",
+    },
+    "excess_salt_stress": {
+        "label": "Visible Excess-Salt Stress Onset",
+        "severity": "critical",
+        "summary": "Clear physiological salt stress: sharp BME688 MOX resistance drop (stress VOCs), stomatal closure attenuating daytime CO₂ uptake, and declining canopy RH.",
+    },
+    "severe_salt_deterioration": {
+        "label": "Severe Salt Deterioration & Ionic Toxicity",
+        "severity": "critical",
+        "summary": "Advanced plant deterioration: severely depressed MOX resistances (intense stress volatiles), collapsed photosynthetic CO₂ drawdown, suppressed transpiration, and canopy warming.",
+    },
+}
+
+
+def _compute_vpd_kpa(temp_c: float | None, rh_pct: float | None) -> float | None:
+    if temp_c is None or rh_pct is None or not (np.isfinite(temp_c) and np.isfinite(rh_pct)):
+        return None
+    svp = 0.61078 * float(np.exp((17.27 * temp_c) / (temp_c + 237.3)))
+    return round(max(0.0, svp * (1.0 - np.clip(rh_pct, 0.0, 100.0) / 100.0)), 2)
+
+
+def _row_env_context(row: pd.Series) -> dict[str, Any]:
+    """Extract cross-parameter environmental context (Temp, RH, VPD, CO2, Lux, Soil) at a timestamp."""
+    def _pick(*cols: str) -> float | None:
+        for c in cols:
+            if c in row.index and pd.notna(row[c]) and np.isfinite(float(row[c])):
+                return float(row[c])
+        return None
+
+    t_amb = _pick("SCD30_Temp_C", "DS18B20_C", "DHT22_Temperature_C", "Temp_C")
+    rh_amb = _pick("SCD30_Hum_pct", "DHT22_Humidity_percent", "Hum_pct")
+    vpd = _compute_vpd_kpa(t_amb, rh_amb)
+    co2 = _pick("SCD30_CO2_ppm", "SGP30_eCO2_ppm")
+    lux = _pick("BH1750_Lux")
+    soil = _pick("Soil_pct")
+
+    notes: list[str] = []
+    if t_amb is not None:
+        if t_amb > 30.0:
+            notes.append(f"High temp ({t_amb:.1f}°C — heat stress risk)")
+        elif t_amb < 16.0:
+            notes.append(f"Low temp ({t_amb:.1f}°C — cold stress risk)")
+        else:
+            notes.append(f"Temp normal ({t_amb:.1f}°C)")
+
+    if rh_amb is not None:
+        vpd_str = f", VPD {vpd:.2f} kPa" if vpd is not None else ""
+        if rh_amb > 78.0 or (vpd is not None and vpd < 0.45):
+            notes.append(f"High humidity ({rh_amb:.0f}%{vpd_str} — fungal/condensation risk)")
+        elif rh_amb < 38.0 or (vpd is not None and vpd > 1.85):
+            notes.append(f"Dry air ({rh_amb:.0f}%{vpd_str} — high transpiration demand)")
+        else:
+            notes.append(f"RH normal ({rh_amb:.0f}%{vpd_str})")
+
+    if co2 is not None:
+        if co2 > 1150:
+            notes.append(f"Elevated CO₂ ({co2:.0f} ppm)")
+        else:
+            notes.append(f"CO₂ {co2:.0f} ppm")
+
+    if lux is not None:
+        notes.append("Dark" if lux < 3.0 else f"Lit ({lux:.0f} lux)")
+
+    if soil is not None:
+        if soil > 55.0:
+            notes.append(f"Wet/saline soil ({soil:.1f}%)")
+        elif soil < 11.0:
+            notes.append(f"Dry soil ({soil:.1f}%)")
+        else:
+            notes.append(f"Soil {soil:.1f}%")
+
+    return {
+        "temp_c": round(t_amb, 2) if t_amb is not None else None,
+        "humidity_pct": round(rh_amb, 1) if rh_amb is not None else None,
+        "vpd_kpa": vpd,
+        "co2_ppm": round(co2, 0) if co2 is not None else None,
+        "lux": round(lux, 1) if lux is not None else None,
+        "soil_pct": round(soil, 1) if soil is not None else None,
+        "summary": " · ".join(notes),
+    }
+
+
 def _fmt_val(col: str, val: float) -> str:
     meta = CANONICAL_TO_UI.get(col, {"unit": ""})
     unit = meta["unit"]
@@ -186,6 +278,252 @@ class SpikeAnalyzer:
             return label, round(conf, 2)
         except Exception:
             return None, 0.0
+
+    def _predict_batch_conditions(self, feat_df: pd.DataFrame) -> tuple[list[str], np.ndarray]:
+        """Vectorized multi-condition classification across all rows of an uploaded dataset."""
+        n = len(feat_df)
+        if not self.cond_bundle or n == 0:
+            return ["healthy_normal"] * n, np.ones(n, dtype=float)
+        try:
+            clf = self.cond_bundle["model"]
+            c_scaler = self.cond_bundle["scaler"]
+            c_cols: list[str] = self.cond_bundle["feature_cols"]
+            classes = np.asarray(clf.classes_, dtype=object)
+            means = np.asarray(c_scaler.mean_, dtype=float)
+
+            mat = np.empty((n, len(c_cols)), dtype=float)
+            for i, c in enumerate(c_cols):
+                m_val = float(means[i])
+                if c in feat_df.columns:
+                    v = pd.to_numeric(feat_df[c], errors="coerce").to_numpy(dtype=float, copy=True)
+                    mat[:, i] = np.where(np.isfinite(v), v, m_val)
+                else:
+                    mat[:, i] = m_val
+
+            probs = clf.predict_proba(c_scaler.transform(mat))
+            # Smooth probabilities over short rolling window (~15 samples) to prevent single-row flicker
+            prob_df = pd.DataFrame(probs, columns=[str(c) for c in classes])
+            win = max(1, min(15, n // 20))
+            if win > 1:
+                prob_df = prob_df.rolling(win, min_periods=1, center=True).mean()
+            smooth_probs = prob_df.to_numpy(dtype=float)
+            best_idx = np.argmax(smooth_probs, axis=1)
+            pred_labels = [str(classes[j]) for j in best_idx]
+            pred_confs = smooth_probs[np.arange(n), best_idx]
+            return pred_labels, pred_confs
+        except Exception:
+            return ["healthy_normal"] * n, np.ones(n, dtype=float)
+
+    def _build_dataset_assessment(
+        self,
+        clean_df: pd.DataFrame,
+        feat_df: pd.DataFrame,
+        if_scores: np.ndarray,
+        time_ms_arr: np.ndarray,
+    ) -> dict[str, Any]:
+        """
+        Produce a holistic, cross-parameter plant health assessment & problem timeline:
+          - Identifies WHAT the problem is and AT WHICH EXACT TIME each stage begins
+          - Evaluates Temperature, Humidity/VPD, CO2/Light, Soil Moisture, and E-Nose VOCs together
+        """
+        n = len(clean_df)
+        pred_labels, pred_confs = self._predict_batch_conditions(feat_df)
+
+        # Merge contiguous condition segments and filter tiny transient flickers (< 1.5% of rows unless short dataset)
+        min_seg_rows = max(3, int(n * 0.015))
+        raw_segs: list[tuple[str, int, int, float]] = []
+        cur_lbl = pred_labels[0]
+        cur_start = 0
+        for i in range(1, n):
+            if pred_labels[i] != cur_lbl:
+                raw_segs.append((cur_lbl, cur_start, i - 1, float(np.mean(pred_confs[cur_start:i]))))
+                cur_lbl = pred_labels[i]
+                cur_start = i
+        raw_segs.append((cur_lbl, cur_start, n - 1, float(np.mean(pred_confs[cur_start:n]))))
+
+        # Merge tiny flickers into their preceding segment
+        merged_segs: list[tuple[str, int, int, float]] = []
+        for seg in raw_segs:
+            lbl, s_i, e_i, conf = seg
+            if merged_segs and (e_i - s_i + 1) < min_seg_rows:
+                p_lbl, p_s, _, p_conf = merged_segs[-1]
+                merged_segs[-1] = (p_lbl, p_s, e_i, round((p_conf + conf) / 2.0, 3))
+            elif merged_segs and merged_segs[-1][0] == lbl:
+                p_lbl, p_s, _, p_conf = merged_segs[-1]
+                merged_segs[-1] = (p_lbl, p_s, e_i, round((p_conf + conf) / 2.0, 3))
+            else:
+                merged_segs.append((lbl, s_i, e_i, round(conf, 3)))
+
+        condition_timeline: list[dict[str, Any]] = []
+        for idx, (lbl, s_i, e_i, conf) in enumerate(merged_segs):
+            meta = CONDITION_META.get(
+                lbl,
+                {
+                    "label": lbl.replace("_", " ").title(),
+                    "severity": "warning",
+                    "summary": f"Detected {lbl.replace('_', ' ')} signature.",
+                },
+            )
+            sub = clean_df.iloc[s_i : e_i + 1]
+            # Quantify key sensor medians during this phase
+            metrics_bits: list[str] = []
+            if "Soil_pct" in sub.columns and sub["Soil_pct"].notna().any():
+                metrics_bits.append(f"Soil {sub['Soil_pct'].median():.1f}%")
+            if "R0_320C" in sub.columns and sub["R0_320C"].notna().any():
+                metrics_bits.append(f"R0 {_fmt_val('R0_320C', float(sub['R0_320C'].median()))}")
+            if "SCD30_CO2_ppm" in sub.columns and sub["SCD30_CO2_ppm"].notna().any():
+                co2_amp = float(sub["SCD30_CO2_ppm"].quantile(0.95) - sub["SCD30_CO2_ppm"].quantile(0.05))
+                metrics_bits.append(f"CO₂ {sub['SCD30_CO2_ppm'].median():.0f} ppm (range {co2_amp:.0f})")
+            t_col = next((c for c in ("SCD30_Temp_C", "DS18B20_C", "Temp_C") if c in sub.columns and sub[c].notna().any()), None)
+            rh_col = next((c for c in ("SCD30_Hum_pct", "Hum_pct") if c in sub.columns and sub[c].notna().any()), None)
+            if t_col:
+                metrics_bits.append(f"Temp {sub[t_col].median():.1f}°C")
+            if rh_col:
+                metrics_bits.append(f"RH {sub[rh_col].median():.0f}%")
+
+            start_ms = float(time_ms_arr[s_i])
+            end_ms = float(time_ms_arr[e_i])
+            condition_timeline.append(
+                {
+                    "id": f"phase_{idx}_{lbl}",
+                    "condition": lbl,
+                    "label": meta["label"],
+                    "severity": meta["severity"],
+                    "start_index": s_i,
+                    "end_index": e_i,
+                    "start_time_ms": start_ms,
+                    "end_time_ms": end_ms,
+                    "duration_s": max(0, round((end_ms - start_ms) / 1000.0)),
+                    "confidence": round(conf, 2),
+                    "summary": meta["summary"],
+                    "metrics_snapshot": " · ".join(metrics_bits),
+                }
+            )
+
+        # Cross-parameter Environmental Factor Assessment (Temp, Humidity/VPD, CO2/Light, Soil, E-Nose)
+        env_factors: list[dict[str, Any]] = []
+
+        t_col = next((c for c in ("SCD30_Temp_C", "DS18B20_C", "DHT22_Temperature_C", "Temp_C") if c in clean_df.columns and clean_df[c].notna().any()), None)
+        rh_col = next((c for c in ("SCD30_Hum_pct", "DHT22_Humidity_percent", "Hum_pct") if c in clean_df.columns and clean_df[c].notna().any()), None)
+
+        if t_col:
+            ts = clean_df[t_col].dropna()
+            t_min, t_med, t_max = float(ts.min()), float(ts.median()), float(ts.max())
+            if t_max > 31.0:
+                t_st, t_msg = "warning", f"Peaked at {t_max:.1f}°C — heat stress may compound stomatal closure."
+            elif t_min < 15.0:
+                t_st, t_msg = "warning", f"Dropped to {t_min:.1f}°C — cold-stress exposure."
+            else:
+                t_st, t_msg = "normal", f"Stayed in optimal tomato band ({t_min:.1f}–{t_max:.1f}°C, median {t_med:.1f}°C); rules out acute thermal shock."
+            env_factors.append({"parameter": "Temperature", "status": t_st, "value_range": f"{t_min:.1f}–{t_max:.1f}°C", "assessment": t_msg})
+
+        if rh_col:
+            rhs = clean_df[rh_col].dropna()
+            rh_min, rh_med, rh_max = float(rhs.quantile(0.02)), float(rhs.median()), float(rhs.quantile(0.98))
+            vpd_med = _compute_vpd_kpa(float(clean_df[t_col].median()) if t_col else 25.0, rh_med)
+            if rh_max > 82.0:
+                r_st, r_msg = "warning", f"High humidity episodes up to {rh_max:.0f}% (median VPD {vpd_med} kPa) — monitor for fungal risk."
+            elif rh_min < 39.0:
+                r_st, r_msg = "warning", f"Dropped down to {rh_min:.0f}% RH (median {rh_med:.0f}%, VPD {vpd_med} kPa) — elevated evaporative demand / suppressed canopy transpiration."
+            else:
+                r_st, r_msg = "normal", f"Healthy moisture band ({rh_min:.0f}–{rh_max:.0f}% RH, median VPD {vpd_med} kPa)."
+            env_factors.append({"parameter": "Humidity & VPD", "status": r_st, "value_range": f"{rh_min:.0f}–{rh_max:.0f}% RH", "assessment": r_msg})
+
+        if "SCD30_CO2_ppm" in clean_df.columns and clean_df["SCD30_CO2_ppm"].notna().any():
+            co2s = clean_df["SCD30_CO2_ppm"].dropna()
+            c_min, c_med, c_max = float(co2s.min()), float(co2s.median()), float(co2s.max())
+            # Compare early vs late daytime CO2 trough if dataset spans > 2 days
+            span_days = float((time_ms_arr[-1] - time_ms_arr[0]) / 86_400_000.0) if n > 1 else 0.0
+            if span_days >= 2.5 and "BH1750_Lux" in clean_df.columns:
+                lit_mask = clean_df["BH1750_Lux"] >= 10.0
+                early_lit = clean_df.loc[lit_mask & (clean_df.index < n // 3), "SCD30_CO2_ppm"].dropna()
+                late_lit = clean_df.loc[lit_mask & (clean_df.index >= (2 * n) // 3), "SCD30_CO2_ppm"].dropna()
+                if len(early_lit) > 10 and len(late_lit) > 10 and (float(late_lit.quantile(0.15)) - float(early_lit.quantile(0.15))) > 85.0:
+                    c_st = "critical"
+                    c_msg = (
+                        f"Daytime CO₂ drawdown weakened markedly (lit floor rose from {early_lit.quantile(0.15):.0f} to "
+                        f"{late_lit.quantile(0.15):.0f} ppm) — strong indicator of stomatal closure / reduced photosynthesis."
+                    )
+                else:
+                    c_st = "normal"
+                    c_msg = f"Consistent diurnal photosynthesis & respiration ({c_min:.0f}–{c_max:.0f} ppm, median {c_med:.0f} ppm)."
+            elif c_max > 1300:
+                c_st, c_msg = "warning", f"CO₂ peaked at {c_max:.0f} ppm — check enclosure ventilation or occupancy."
+            else:
+                c_st, c_msg = "normal", f"Within normal semi-enclosed range ({c_min:.0f}–{c_max:.0f} ppm)."
+            env_factors.append({"parameter": "CO₂ & Light", "status": c_st, "value_range": f"{c_min:.0f}–{c_max:.0f} ppm", "assessment": c_msg})
+
+        if "Soil_pct" in clean_df.columns and clean_df["Soil_pct"].notna().any():
+            soils = clean_df["Soil_pct"].dropna()
+            s_min, s_med, s_max = float(soils.min()), float(soils.median()), float(soils.max())
+            wet_frac = float((soils > 50.0).mean())
+            if wet_frac > 0.45:
+                s_st = "critical" if s_med > 52.0 else "warning"
+                s_msg = f"Prolonged wet/high-conductivity soil ({wet_frac*100:.0f}% of readings >50%, median {s_med:.1f}%) — consistent with excess salt-water or waterlogging."
+            elif s_med < 11.0:
+                s_st, s_msg = "warning", f"Persistently dry soil (median {s_med:.1f}%) — potential drought stress."
+            else:
+                s_st, s_msg = "normal", f"Normal irrigation/drying cycle ({s_min:.1f}–{s_max:.1f}%, median {s_med:.1f}%)."
+            env_factors.append({"parameter": "Soil Moisture", "status": s_st, "value_range": f"{s_min:.1f}–{s_max:.1f}%", "assessment": s_msg})
+
+        if "R0_320C" in clean_df.columns and clean_df["R0_320C"].notna().any():
+            r0 = clean_df["R0_320C"].dropna()
+            r_min, r_med, r_max = float(r0.quantile(0.05)), float(r0.median()), float(r0.quantile(0.95))
+            if r_min < 80_000.0 and r_max > 180_000.0:
+                e_st = "critical"
+                e_msg = f"R0 (320°C) collapsed from {_fmt_val('R0_320C', r_max)} down to {_fmt_val('R0_320C', r_min)} — intense stress VOC release."
+            elif r_med < 90_000.0:
+                e_st = "critical"
+                e_msg = f"Sustained low MOX resistance (median {_fmt_val('R0_320C', r_med)}) — elevated plant stress volatiles throughout capture."
+            else:
+                e_st = "normal"
+                e_msg = f"High clean-air baseline resistance (median {_fmt_val('R0_320C', r_med)}) — no sustained VOC stress."
+            env_factors.append({"parameter": "BME688 E-Nose VOCs", "status": e_st, "value_range": f"{_fmt_val('R0_320C', r_min)}–{_fmt_val('R0_320C', r_max)}", "assessment": e_msg})
+
+        # Determine overall status, primary diagnosis, and exact problem onset time
+        non_healthy_phases = [p for p in condition_timeline if p["condition"] != "healthy_normal"]
+        if not non_healthy_phases:
+            overall_status = "healthy"
+            primary_diagnosis = "Healthy Tomato Baseline — No Systemic Plant Stress Detected"
+            onset_time_ms = None
+            onset_condition = None
+            overall_conf = round(float(np.mean(pred_confs)), 2)
+            # Check if environmental factors flagged a non-salt microclimate warning
+            warn_factors = [f for f in env_factors if f["status"] in ("warning", "critical")]
+            if warn_factors:
+                overall_status = "warning"
+                primary_diagnosis = f"Microclimate / Sensor Advisory ({', '.join(f['parameter'] for f in warn_factors)})"
+        else:
+            first_prob = non_healthy_phases[0]
+            worst_phase = max(
+                non_healthy_phases,
+                key=lambda p: (2 if p["severity"] == "critical" else 1, p["duration_s"]),
+            )
+            overall_status = "critical" if any(p["severity"] == "critical" for p in non_healthy_phases) else "warning"
+            onset_time_ms = first_prob["start_time_ms"]
+            onset_condition = first_prob["label"]
+            overall_conf = worst_phase["confidence"]
+
+            # Highlight visible stress onset specifically if dosing preceded visible deterioration
+            vis_phase = next((p for p in non_healthy_phases if p["severity"] == "critical"), first_prob)
+            if first_prob["condition"] == "salt_water_dosing" and vis_phase["id"] != first_prob["id"]:
+                primary_diagnosis = (
+                    f"Progressive Excess-Salt Stress & Plant Deterioration "
+                    f"(Salt Dosing detected first, visible stress onset followed by {worst_phase['label']})"
+                )
+            else:
+                primary_diagnosis = f"{worst_phase['label']} Detected"
+
+        return {
+            "overall_status": overall_status,
+            "primary_diagnosis": primary_diagnosis,
+            "confidence": overall_conf,
+            "onset_time_ms": onset_time_ms,
+            "onset_condition": onset_condition,
+            "condition_timeline": condition_timeline,
+            "environmental_factors": env_factors,
+            "if_anomaly_pct": round(100.0 * float((if_scores < self.orange_cut).mean()), 2),
+        }
 
     def _explain_event(
         self,
@@ -522,6 +860,7 @@ class SpikeAnalyzer:
             seg_if_score = float(np.min(if_scores[s_i : e_i + 1]))
 
             sup_label, sup_conf = self._predict_supervised_condition(feat_df, worst_i)
+            env_ctx = _row_env_context(clean_df.iloc[worst_i])
             explanation = self._explain_event(
                 triggered[:5],
                 seg_if_score,
@@ -530,6 +869,8 @@ class SpikeAnalyzer:
                 sup_conf,
                 clean_df.iloc[worst_i],
             )
+            # Append cross-parameter context summary to reason so live & uploaded causes always cite Temp/RH/VPD/Light/Soil
+            ctx_suffix = f" [Context at spike: {env_ctx['summary']}]" if env_ctx.get("summary") else ""
 
             start_ms = float(time_ms_arr[s_i])
             peak_ms = float(time_ms_arr[worst_i])
@@ -551,8 +892,9 @@ class SpikeAnalyzer:
                     "predicted_condition": sup_label,
                     "condition_confidence": sup_conf,
                     "headline": explanation["headline"],
-                    "reason": explanation["reason"],
+                    "reason": explanation["reason"] + ctx_suffix,
                     "recommended_action": explanation["action"],
+                    "environmental_context": env_ctx,
                     "affected_sensors": triggered[:4],
                 }
             )
@@ -608,12 +950,15 @@ class SpikeAnalyzer:
             events.sort(key=lambda e: (sev_rank.get(e["severity"], 0), -e["if_score"]), reverse=True)
             events = sorted(events[:max_events], key=lambda e: e["peak_time_ms"])
 
+        dataset_assessment = self._build_dataset_assessment(clean_df, feat_df, if_scores, time_ms_arr)
+
         return {
             "status": "ok",
             "total_rows": n,
             "glitch_rows_masked": total_glitch_rows,
             "condition_model_active": bool(self.cond_bundle),
             "condition_classes": list(self.cond_bundle["model"].classes_) if self.cond_bundle else [],
+            "dataset_assessment": dataset_assessment,
             "events": events,
         }
 

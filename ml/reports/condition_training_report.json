@@ -1,0 +1,80 @@
+{
+  "trained_at": "2026-12-02T11:15:59.711185+00:00",
+  "classes": [
+    "excess_salt_stress",
+    "healthy_normal",
+    "salt_water_dosing",
+    "severe_salt_deterioration"
+  ],
+  "val_accuracy": 0.8699,
+  "validation_method": "chronological_80_20_per_class",
+  "class_counts": {
+    "excess_salt_stress": 15836,
+    "healthy_normal": 55872,
+    "salt_water_dosing": 15425,
+    "severe_salt_deterioration": 24355
+  },
+  "n_features": 236,
+  "top_features": [
+    {
+      "feature": "soil_air_rh_ratio",
+      "importance": 0.0703
+    },
+    {
+      "feature": "Soil_pct_w6_mean",
+      "importance": 0.0681
+    },
+    {
+      "feature": "Soil_pct_w360_mean",
+      "importance": 0.0577
+    },
+    {
+      "feature": "Soil_pct_w60_mean",
+      "importance": 0.055
+    },
+    {
+      "feature": "Soil_pct",
+      "importance": 0.0515
+    },
+    {
+      "feature": "enose_log_320C_w360_mean",
+      "importance": 0.0456
+    },
+    {
+      "feature": "MQ2_Raw_ADC_w360_mean",
+      "importance": 0.0404
+    },
+    {
+      "feature": "enose_log_320C_w60_mean",
+      "importance": 0.039
+    },
+    {
+      "feature": "enose_selectivity_100_320_w60_mean",
+      "importance": 0.0316
+    },
+    {
+      "feature": "log_R8_320C",
+      "importance": 0.0256
+    },
+    {
+      "feature": "MQ2_Raw_ADC_w60_mean",
+      "importance": 0.0254
+    },
+    {
+      "feature": "enose_selectivity_100_320_w360_mean",
+      "importance": 0.0242
+    },
+    {
+      "feature": "enose_log_100C_w60_mean",
+      "importance": 0.0242
+    },
+    {
+      "feature": "enose_log_100C_w360_mean",
+      "importance": 0.0237
+    },
+    {
+      "feature": "enose_log_320C_w6_mean",
+      "importance": 0.0235
+    }
+  ]
+}

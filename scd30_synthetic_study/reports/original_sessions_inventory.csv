@@ -1,0 +1,9 @@
+session_file,plant_condition,rows,columns,elapsed_start_s,elapsed_end_s,duration_hours,median_dt_s,missing_ds18b20_rows,bme688_glitch_rows
+session_001.csv,healthy_tomato,11,21,21.0,127.0,0.0294,11.0,11,0
+session_002.csv,healthy_tomato,0,21,,,0.0,,0,0
+session_003.csv,healthy_tomato,3,21,10.0,32.0,0.0061,11.0,0,0
+session_004.csv,healthy_tomato,3672,21,21.0,39072.0,10.8475,11.0,0,0
+session_005.csv,healthy_tomato,5148,21,21.0,54943.0,15.2561,11.0,0,3
+session_006.csv,healthy_tomato,17764,21,21.0,188990.0,52.4914,11.0,0,0
+session_007.csv,healthy_tomato,94,21,189447.0,197545.0,2.2494,73.0,0,86
+session_009.csv,unhealthy_excess_salt_tomato,9164,21,21.0,99512.0,27.6364,11.0,0,15

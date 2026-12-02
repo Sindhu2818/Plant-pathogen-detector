@@ -84,13 +84,22 @@ def train_condition_classifier() -> dict | None:
     scaler = StandardScaler()
     X_scaled = scaler.fit_transform(X)
 
-    X_tr, X_val, y_tr, y_val = train_test_split(
-        X_scaled, labels, test_size=0.2, stratify=labels, random_state=42
-    )
+    # Chronological 80/20 holdout per class to avoid adjacent-row temporal leakage
+    tr_idx: list[int] = []
+    val_idx: list[int] = []
+    for lbl in sorted(labels.unique()):
+        cls_rows = np.flatnonzero((labels == lbl).to_numpy())
+        split_at = max(1, int(len(cls_rows) * 0.8))
+        tr_idx.extend(cls_rows[:split_at].tolist())
+        val_idx.extend(cls_rows[split_at:].tolist())
+
+    X_tr, y_tr = X_scaled[tr_idx], labels.iloc[tr_idx]
+    X_val, y_val = X_scaled[val_idx], labels.iloc[val_idx]
 
     clf = RandomForestClassifier(
-        n_estimators=300,
-        max_depth=18,
+        n_estimators=250,
+        max_depth=16,
+        min_samples_leaf=5,
         class_weight="balanced",
         random_state=42,
         n_jobs=-1,
@@ -98,7 +107,12 @@ def train_condition_classifier() -> dict | None:
     clf.fit(X_tr, y_tr)
 
     val_acc = float(clf.score(X_val, y_val))
-    print(f"[OK] Trained multi-condition classifier across {list(clf.classes_)} (val accuracy={val_acc:.3f})")
+    top_idx = np.argsort(clf.feature_importances_)[::-1][:15]
+    top_features = [
+        {"feature": feat_cols[i], "importance": round(float(clf.feature_importances_[i]), 4)}
+        for i in top_idx
+    ]
+    print(f"[OK] Trained multi-condition classifier across {list(clf.classes_)} (chronological holdout accuracy={val_acc:.3f})")
     print(classification_report(y_val, clf.predict(X_val)))
 
     bundle = {
@@ -109,6 +123,7 @@ def train_condition_classifier() -> dict | None:
         "classes": list(clf.classes_),
         "val_accuracy": round(val_acc, 4),
         "class_counts": class_counts,
+        "top_features": top_features,
     }
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -118,8 +133,10 @@ def train_condition_classifier() -> dict | None:
         "trained_at": bundle["trained_at"],
         "classes": bundle["classes"],
         "val_accuracy": bundle["val_accuracy"],
+        "validation_method": "chronological_80_20_per_class",
         "class_counts": class_counts,
         "n_features": len(feat_cols),
+        "top_features": top_features,
     }
     with open(CONDITION_REPORT_JSON, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)

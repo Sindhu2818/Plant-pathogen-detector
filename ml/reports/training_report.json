@@ -1,23 +1,27 @@
 {
-  "trained_at": "2026-12-01T19:34:23.968410+00:00",
+  "trained_at": "2026-12-02T11:15:24.852564+00:00",
   "algorithm": "Isolation Forest (BME688 10-Step E-Nose + SCD30 + Microclimate)",
   "how_it_is_trained": "Healthy baseline sessions (session_006.csv + dashboard CSV imports and saved live sessions) are split into reboot-safe episodes, scrubbed for BME688 read glitches (1421 Ohm sentinel) and MQ-2 heater warm-up, transformed into log-MOX resistances, 100C/200C/320C chemical selectivity ratios, VPD, SCD30 CO2-light ratios, and 1m/10m/1h rolling z-scores, then fit with a 300-tree Isolation Forest.",
   "how_it_is_used": "Live ThingSpeak multi-channel readings and imported CSVs pass through the exact same featurelib.py pipeline, are scaled, and scored. Positive scores match the healthy baseline; negative scores indicate anomalous VOC or microclimate patterns and can trigger Gemini pathology diagnosis.",
-  "n_samples": 17704,
-  "n_features": 191,
+  "n_samples": 111538,
+  "n_features": 236,
   "contamination": 0.02,
   "n_estimators": 300,
-  "if_score_mean": 0.0761,
-  "if_score_std": 0.0269,
-  "if_score_p5": 0.0266,
-  "if_score_p1": -0.0193,
-  "if_anomaly_count": 355,
+  "if_score_mean": 0.0839,
+  "if_score_std": 0.033,
+  "if_score_p5": 0.0366,
+  "if_score_p1": -0.0753,
+  "if_anomaly_count": 2231,
   "alert_thresholds": {
-    "yellow": -0.0,
-    "orange": -0.05,
-    "red": -0.0996
+    "yellow": 0.0,
+    "orange": -0.1408,
+    "red": -0.2504
   },
   "top_features": [
+    {
+      "feature": "SCD30_CO2_ppm_spike",
+      "importance": 0.0
+    },
     {
       "feature": "enose_log_320C_spike",
       "importance": 0.0
@@ -60,10 +64,6 @@
     },
     {
       "feature": "Soil_pct_delta_lag60",
-      "importance": 0.0
-    },
-    {
-      "feature": "Soil_pct_delta_lag6",
       "importance": 0.0
     }
   ],

@@ -89,6 +89,7 @@ export function SpikeEventsPanel({
   const [filter, setFilter] = useState<SeverityFilter>('all');
 
   const events = analysis?.events ?? [];
+  const assessment = analysis?.dataset_assessment;
   const filteredEvents = useMemo(() => {
     if (filter === 'all') return events;
     return events.filter((e) => e.severity === filter);
@@ -96,6 +97,137 @@ export function SpikeEventsPanel({
 
   return (
     <section className="bg-white rounded-2xl border border-sage-200/40 shadow-soft p-5 sm:p-6 mb-8">
+      {/* Holistic ML Plant Health & Multi-Parameter Assessment (when ML backend analyzed the dataset) */}
+      {!isAnalyzing && assessment && (
+        <div
+          className={`rounded-2xl border p-4 sm:p-5 mb-5 ${
+            assessment.overall_status === 'critical'
+              ? 'bg-red-50/70 border-red-200/90'
+              : assessment.overall_status === 'warning'
+                ? 'bg-amber-50/70 border-amber-200/90'
+                : 'bg-emerald-50/70 border-emerald-200/90'
+          }`}
+        >
+          <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3 pb-3 border-b border-black/5">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
+                    assessment.overall_status === 'critical'
+                      ? 'bg-red-600 text-white'
+                      : assessment.overall_status === 'warning'
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-emerald-600 text-white'
+                  }`}
+                >
+                  {assessment.overall_status === 'critical'
+                    ? 'Plant Stress / Deterioration'
+                    : assessment.overall_status === 'warning'
+                      ? 'Early Advisory'
+                      : 'Healthy Plant'}
+                </span>
+                <span className="text-xs font-medium text-gray-600">
+                  ML Confidence: <strong>{Math.round(assessment.confidence * 100)}%</strong>
+                </span>
+                {assessment.onset_time_ms !== null && (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 bg-white/80 px-2.5 py-0.5 rounded-full border border-red-200/80 tabular-nums">
+                    <Clock className="w-3 h-3" />
+                    First Problem Onset: {formatEventTime(assessment.onset_time_ms)}
+                  </span>
+                )}
+              </div>
+              <h3 className="text-base sm:text-lg font-bold text-gray-900">
+                {assessment.primary_diagnosis}
+              </h3>
+            </div>
+          </div>
+
+          {/* Condition Progression Timeline (What happened & at which exact time) */}
+          {assessment.condition_timeline.length > 0 && (
+            <div className="mt-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 mb-2">
+                Detected Condition Timeline (Problem Progression Over Time)
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {assessment.condition_timeline.map((phase) => {
+                  const pStyle =
+                    phase.severity === 'critical'
+                      ? 'border-red-200 bg-white/90'
+                      : phase.severity === 'warning'
+                        ? 'border-amber-200 bg-white/90'
+                        : 'border-emerald-200/80 bg-white/85';
+                  const pDot =
+                    phase.severity === 'critical'
+                      ? 'bg-red-500'
+                      : phase.severity === 'warning'
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-500';
+                  return (
+                    <div key={phase.id} className={`rounded-xl border p-3 ${pStyle}`}>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={`w-2 h-2 rounded-full flex-shrink-0 ${pDot}`} />
+                          <span className="text-xs font-bold text-gray-900 truncate">
+                            {phase.label}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-semibold text-gray-500 tabular-nums flex-shrink-0">
+                          {Math.round(phase.confidence * 100)}%
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-gray-500 tabular-nums mb-1">
+                        {formatEventTime(phase.start_time_ms)} → {formatEventTime(phase.end_time_ms)} (
+                        {formatDuration(phase.duration_s)})
+                      </p>
+                      <p className="text-[11px] text-gray-700 leading-snug">{phase.summary}</p>
+                      {phase.metrics_snapshot && (
+                        <p className="text-[10px] text-gray-500 mt-1.5 font-mono">
+                          {phase.metrics_snapshot}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Cross-Parameter Environmental Assessment (Temp, Humidity/VPD, CO2, Soil, E-Nose) */}
+          {assessment.environmental_factors.length > 0 && (
+            <div className="mt-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 mb-2">
+                Multi-Parameter Environmental Assessment
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {assessment.environmental_factors.map((f) => (
+                  <div
+                    key={f.parameter}
+                    className="rounded-xl bg-white/85 border border-black/5 p-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-1.5 mb-0.5">
+                      <span className="font-semibold text-gray-800">{f.parameter}</span>
+                      <span
+                        className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-full ${
+                          f.status === 'critical'
+                            ? 'bg-red-100 text-red-700'
+                            : f.status === 'warning'
+                              ? 'bg-amber-100 text-amber-700'
+                              : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        {f.status}
+                      </span>
+                    </div>
+                    <p className="text-[11px] font-mono text-gray-500 mb-0.5">{f.value_range}</p>
+                    <p className="text-[11px] text-gray-600 leading-snug">{f.assessment}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-sage-100/70">
         <div className="flex items-center gap-3">
