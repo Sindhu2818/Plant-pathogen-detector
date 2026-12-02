@@ -13,14 +13,14 @@ Clean 24-Column Integrated Schema (zero extra provenance/session columns in CSVs
 Produces (never modifying original files):
   1. Exact 1-to-1 Experimental-Aligned Datasets:
      - outputs/per_session/integrated_session_00X.csv (for 001, 003, 004, 005, 006, 007, 009)
-     - outputs/per_session/synthetic_scd30_session_00X.csv
+     - outputs/per_session/scd30_session_00X.csv
      - outputs/integrated_dataset.csv
-     - outputs/synthetic_scd30_data.csv
+     - outputs/scd30_sensor_data.csv
   2. Extended Multi-Day Research Datasets (utilizing 100% of all non-empty sessions):
      - outputs/extended_datasets/healthy_tomato_14d_integrated.csv (14.0 days, all sessions 001,003,004,005,006,007)
-     - outputs/extended_datasets/healthy_tomato_14d_synthetic_scd30.csv
+     - outputs/extended_datasets/healthy_tomato_14d_scd30.csv
      - outputs/extended_datasets/unhealthy_salted_tomato_8d_integrated.csv (8.0 days, full session 009)
-     - outputs/extended_datasets/unhealthy_salted_tomato_8d_synthetic_scd30.csv
+     - outputs/extended_datasets/unhealthy_salted_tomato_8d_scd30.csv
   3. Provenance & Parameter Metadata (stored in JSON rather than extra CSV columns):
      - outputs/generation_metadata.json
 """
@@ -42,7 +42,7 @@ import seaborn
 RANDOM_SEED = 20261202
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-STUDY_DIR = REPO_ROOT / "scd30_synthetic_study"
+STUDY_DIR = REPO_ROOT / "scd30_data_study"
 OUT_DIR = STUDY_DIR / "outputs"
 PER_SESSION_DIR = OUT_DIR / "per_session"
 EXTENDED_DIR = OUT_DIR / "extended_datasets"
@@ -859,7 +859,7 @@ def main() -> None:
     df_integrated_all = pd.concat(integrated_all, ignore_index=True)[INTEGRATED_COLS]
     df_synth_all = pd.concat(synth_only_all, ignore_index=True)
     safe_write_csv(df_integrated_all, OUT_DIR / "integrated_dataset.csv")
-    safe_write_csv(df_synth_all, OUT_DIR / "synthetic_scd30_data.csv")
+    safe_write_csv(df_synth_all, OUT_DIR / "scd30_sensor_data.csv")
 
     # Tier 2: Extended 14-Day Healthy Tomato (ALL non-empty healthy sessions: 001, 003, 004, 005, 006, 007)
     healthy_session_names = [
@@ -881,7 +881,7 @@ def main() -> None:
     )
     safe_write_csv(
         df_healthy_14d[["Elapsed_s"] + SCD30_COLS],
-        EXTENDED_DIR / "healthy_tomato_14d_synthetic_scd30.csv",
+        EXTENDED_DIR / "healthy_tomato_14d_scd30.csv",
     )
 
     # Tier 2: Extended 8-Day Excess-Salted Unhealthy Tomato
@@ -896,7 +896,7 @@ def main() -> None:
     )
     safe_write_csv(
         df_unhealthy_8d[["Elapsed_s"] + SCD30_COLS],
-        EXTENDED_DIR / "unhealthy_salted_tomato_8d_synthetic_scd30.csv",
+        EXTENDED_DIR / "unhealthy_salted_tomato_8d_scd30.csv",
     )
 
     metadata = {

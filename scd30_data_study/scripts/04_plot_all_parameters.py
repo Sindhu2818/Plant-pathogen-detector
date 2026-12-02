@@ -2,10 +2,10 @@
 All-Parameter Visualization Suite (Every Single One of the 23 Sensor Parameters)
 ================================================================================
 Generates:
-  1. 23 individual per-parameter plots under `scd30_synthetic_study/plots/per_parameter/`
+  1. 23 individual per-parameter plots under `scd30_data_study/plots/per_parameter/`
      comparing 14-Day Healthy Tomato vs 8-Day Excess-Salted Tomato (marking Day 1: Salt Added,
      Day 3: Visible Stress Onset, and Days 5-8: Progressive Deterioration).
-  2. 4 grouped multi-panel overview sheets under `scd30_synthetic_study/plots/`:
+  2. 4 grouped multi-panel overview sheets under `scd30_data_study/plots/`:
      - all_params_group1_climate_scd30.png (6 params)
      - all_params_group2_soil_light_mq2.png (7 params)
      - all_params_group3_mox_100c_200c.png (6 params)
@@ -23,7 +23,7 @@ import pandas as pd
 import seaborn as sns
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-STUDY_DIR = REPO_ROOT / "scd30_synthetic_study"
+STUDY_DIR = REPO_ROOT / "scd30_data_study"
 EXT_DIR = STUDY_DIR / "outputs" / "extended_datasets"
 PLOTS_DIR = STUDY_DIR / "plots"
 PER_PARAM_DIR = PLOTS_DIR / "per_parameter"

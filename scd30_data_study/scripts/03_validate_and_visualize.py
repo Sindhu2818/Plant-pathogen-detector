@@ -6,14 +6,14 @@ Extended 14-Day Healthy / 8-Day Excess-Salted Tomato Datasets) against Reference
 Node B & Node A datasets, and verifies 100% bitwise preservation of original files.
 
 Outputs:
-  - scd30_synthetic_study/reports/statistical_comparison_table.csv
-  - scd30_synthetic_study/reports/correlation_comparison_table.csv
-  - scd30_synthetic_study/reports/daily_co2_amplitude_table.csv
-  - scd30_synthetic_study/reports/alignment_audit_table.csv
-  - scd30_synthetic_study/reports/validation_summary.json
-  - scd30_synthetic_study/plots/fig04_validation_timeseries_rolling.png
-  - scd30_synthetic_study/plots/fig05_validation_distributions_and_acf.png
-  - scd30_synthetic_study/plots/fig06_validation_correlations_and_salinity_amplitude.png
+  - scd30_data_study/reports/statistical_comparison_table.csv
+  - scd30_data_study/reports/correlation_comparison_table.csv
+  - scd30_data_study/reports/daily_co2_amplitude_table.csv
+  - scd30_data_study/reports/alignment_audit_table.csv
+  - scd30_data_study/reports/validation_summary.json
+  - scd30_data_study/plots/fig04_validation_timeseries_rolling.png
+  - scd30_data_study/plots/fig05_validation_distributions_and_acf.png
+  - scd30_data_study/plots/fig06_validation_correlations_and_salinity_amplitude.png
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ import seaborn as sns
 from scipy import stats
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-STUDY_DIR = REPO_ROOT / "scd30_synthetic_study"
+STUDY_DIR = REPO_ROOT / "scd30_data_study"
 OUT_DIR = STUDY_DIR / "outputs"
 PER_SESSION_DIR = OUT_DIR / "per_session"
 EXTENDED_DIR = OUT_DIR / "extended_datasets"

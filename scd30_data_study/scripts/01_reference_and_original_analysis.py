@@ -5,12 +5,12 @@ Strictly read-only on all original files (`sensor_data_nodeA.csv`,
 `sensor_data_nodeB.csv`, and `csv data.zip`).
 
 Produces:
-  - scd30_synthetic_study/reports/reference_and_original_summary.json
-  - scd30_synthetic_study/reports/reference_statistics_table.csv
-  - scd30_synthetic_study/reports/original_sessions_inventory.csv
-  - scd30_synthetic_study/plots/fig01_reference_timeseries_rolling.png
-  - scd30_synthetic_study/plots/fig02_reference_distributions_boxplots.png
-  - scd30_synthetic_study/plots/fig03_reference_correlations_and_intervals.png
+  - scd30_data_study/reports/reference_and_original_summary.json
+  - scd30_data_study/reports/reference_statistics_table.csv
+  - scd30_data_study/reports/original_sessions_inventory.csv
+  - scd30_data_study/plots/fig01_reference_timeseries_rolling.png
+  - scd30_data_study/plots/fig02_reference_distributions_boxplots.png
+  - scd30_data_study/plots/fig03_reference_correlations_and_intervals.png
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ import seaborn as sns
 from scipy import stats
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-STUDY_DIR = REPO_ROOT / "scd30_synthetic_study"
+STUDY_DIR = REPO_ROOT / "scd30_data_study"
 PLOTS_DIR = STUDY_DIR / "plots"
 REPORTS_DIR = STUDY_DIR / "reports"
 
